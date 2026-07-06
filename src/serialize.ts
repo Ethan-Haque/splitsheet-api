@@ -75,24 +75,28 @@ export async function loadTripsJson(
 ): Promise<TripJson[]> {
   if (tripIds.length === 0) return []
 
-  const [tripRows, memberRows, expenseRows, chargeRows] = await Promise.all([
-    dbx.select().from(trips).where(inArray(trips.id, tripIds)).orderBy(desc(trips.createdAt)),
-    dbx
-      .select()
-      .from(tripMembers)
-      .where(inArray(tripMembers.tripId, tripIds))
-      .orderBy(asc(tripMembers.createdAt)),
-    dbx
-      .select()
-      .from(expenses)
-      .where(inArray(expenses.tripId, tripIds))
-      .orderBy(asc(expenses.date), asc(expenses.createdAt)),
-    dbx
-      .select()
-      .from(charges)
-      .where(inArray(charges.tripId, tripIds))
-      .orderBy(asc(charges.createdAt)),
-  ])
+  // Sequential on purpose: `dbx` may be a transaction, whose single client
+  // cannot run queries concurrently.
+  const tripRows = await dbx
+    .select()
+    .from(trips)
+    .where(inArray(trips.id, tripIds))
+    .orderBy(desc(trips.createdAt))
+  const memberRows = await dbx
+    .select()
+    .from(tripMembers)
+    .where(inArray(tripMembers.tripId, tripIds))
+    .orderBy(asc(tripMembers.createdAt))
+  const expenseRows = await dbx
+    .select()
+    .from(expenses)
+    .where(inArray(expenses.tripId, tripIds))
+    .orderBy(asc(expenses.date), asc(expenses.createdAt))
+  const chargeRows = await dbx
+    .select()
+    .from(charges)
+    .where(inArray(charges.tripId, tripIds))
+    .orderBy(asc(charges.createdAt))
 
   const expenseIds = expenseRows.map((e) => e.id)
   const participantRows =

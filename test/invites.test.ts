@@ -1,0 +1,122 @@
+import { eq } from 'drizzle-orm'
+import { describe, expect, it } from 'vitest'
+import { db } from '../src/db/index.js'
+import { tripInvites } from '../src/db/schema.js'
+import { createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
+
+describe('invites', () => {
+  it('grants trip access on acceptance as a new member', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ expiresInDays: 7 })
+    expect(invite.status).toBe(201)
+    expect(invite.body.code).toMatch(/^[A-Za-z0-9_-]{16,}$/)
+    expect(new Date(invite.body.expiresAt).getTime()).toBeGreaterThan(Date.now())
+
+    const bob = await registerUser('Bob')
+    const accepted = await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
+    expect(accepted.status).toBe(200)
+    expect(accepted.body.id).toBe(trip.id)
+    expect(accepted.body.people.map((p: { name: string }) => p.name)).toContain('Bob')
+
+    const bobTrips = await bob.agent.get('/api/trips')
+    expect(bobTrips.body).toHaveLength(1)
+    // Bob can now write to the trip.
+    const patch = await bob.agent.patch(`/api/trips/${trip.id}`).send({ name: 'Ours' })
+    expect(patch.status).toBe(200)
+  })
+
+  it('claims the targeted ghost member, attaching their expense history', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(alice, 2)
+    const ghostId = ghostIds[0]!
+
+    const expense = await alice.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ghostId, [ownerId, ghostId]))
+    expect(expense.status).toBe(201)
+
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostId })
+    expect(invite.status).toBe(201)
+
+    const bob = await registerUser('Bob')
+    const accepted = await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
+    expect(accepted.status).toBe(200)
+    // No new person row: Bob claimed the ghost.
+    expect(accepted.body.people).toHaveLength(trip.people.length)
+    // The claimed member id still owns the expense history.
+    expect(accepted.body.expenses[0].paidBy).toBe(ghostId)
+
+    // Bob is now a real member through the claimed row.
+    const bobTrips = await bob.agent.get('/api/trips')
+    expect(bobTrips.body).toHaveLength(1)
+  })
+
+  it('adds a fresh member if the targeted ghost was already claimed', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const invite1 = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+    const invite2 = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+
+    const bob = await registerUser('Bob')
+    await bob.agent.post(`/api/invites/${invite1.body.code}/accept`)
+    const carol = await registerUser('Carol')
+    const accepted = await carol.agent.post(`/api/invites/${invite2.body.code}/accept`)
+    expect(accepted.status).toBe(200)
+    // Ghost was taken, so Carol lands as a brand-new member.
+    expect(accepted.body.people).toHaveLength(trip.people.length + 1)
+    expect(accepted.body.people.map((p: { name: string }) => p.name)).toContain('Carol')
+  })
+
+  it('rejects claim invites for non-ghost members', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ownerId } = await createTripWithGhosts(alice, 1)
+    const res = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ownerId })
+    expect(res.status).toBe(400)
+    expect(res.body.fields.claimMemberId).toBeDefined()
+  })
+
+  it('404s on unknown and expired codes', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ expiresInDays: 1 })
+    await db
+      .update(tripInvites)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(tripInvites.code, invite.body.code))
+
+    const bob = await registerUser('Bob')
+    expect((await bob.agent.post('/api/invites/nope/accept')).status).toBe(404)
+    expect(
+      (await bob.agent.post(`/api/invites/${invite.body.code}/accept`)).status,
+    ).toBe(404)
+    expect((await bob.agent.get('/api/trips')).body).toEqual([])
+  })
+
+  it('409s when accepting a trip you already belong to', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const invite = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+
+    const bob = await registerUser('Bob')
+    await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
+    const again = await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
+    expect(again.status).toBe(409)
+
+    // The owner accepting their own invite is also a 409.
+    const self = await alice.agent.post(`/api/invites/${invite.body.code}/accept`)
+    expect(self.status).toBe(409)
+  })
+})

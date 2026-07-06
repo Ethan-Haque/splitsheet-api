@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest'
+import { COVER_GRADIENTS } from '../src/constants.js'
+import { createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
+import type { TripJson } from '../src/serialize.js'
+
+describe('trips', () => {
+  it('returns the exact frontend Trip JSON shape', async () => {
+    const user = await registerUser('Maya')
+    const created = await createTrip(user, {
+      name: 'Amalfi Coast',
+      location: 'Positano, Italy',
+      startDate: '2026-06-12',
+      endDate: '2026-06-16',
+      status: 'active',
+      ghostMembers: [{ name: 'Leo' }],
+    })
+
+    const res = await user.agent.get('/api/trips')
+    expect(res.status).toBe(200)
+    const trip = res.body[0] as TripJson
+
+    // Exact key set — nothing extra leaks (timestamps, indexes, codes).
+    expect(Object.keys(trip).sort()).toEqual(
+      [
+        'id', 'name', 'location', 'startDate', 'endDate',
+        'cover', 'status', 'currency', 'people', 'expenses', 'charges',
+      ].sort(),
+    )
+    expect(trip).toMatchObject({
+      id: created.id,
+      name: 'Amalfi Coast',
+      location: 'Positano, Italy',
+      startDate: '2026-06-12',
+      endDate: '2026-06-16',
+      cover: COVER_GRADIENTS[0], // first trip cycles to index 0
+      status: 'active',
+      currency: '$',
+    })
+    expect(trip.people).toEqual([
+      { id: expect.any(String), name: 'Maya', color: 1 },
+      { id: expect.any(String), name: 'Leo', color: 2 },
+    ])
+    expect(trip.expenses).toEqual([])
+    expect(trip.charges).toEqual([])
+  })
+
+  it('cycles default covers and lists newest trip first', async () => {
+    const user = await registerUser()
+    await createTrip(user, { name: 'First' })
+    await createTrip(user, { name: 'Second' })
+
+    const res = await user.agent.get('/api/trips')
+    expect(res.body.map((t: TripJson) => t.name)).toEqual(['Second', 'First'])
+    expect(res.body.map((t: TripJson) => t.cover)).toEqual([
+      COVER_GRADIENTS[1],
+      COVER_GRADIENTS[0],
+    ])
+  })
+
+  it('patches trip fields including cover-by-class-string', async () => {
+    const user = await registerUser()
+    const trip = await createTrip(user)
+    const res = await user.agent.patch(`/api/trips/${trip.id}`).send({
+      name: 'Renamed',
+      location: 'Kyoto, Japan',
+      status: 'settled',
+      cover: COVER_GRADIENTS[4],
+      startDate: '2026-08-01',
+      endDate: '2026-08-09',
+    })
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      name: 'Renamed',
+      location: 'Kyoto, Japan',
+      status: 'settled',
+      cover: COVER_GRADIENTS[4],
+      startDate: '2026-08-01',
+      endDate: '2026-08-09',
+    })
+  })
+
+  it('deletes a trip with all its expenses and charges', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user)
+    await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId, ghostIds[0]!]))
+    await user.agent
+      .post(`/api/trips/${trip.id}/charges`)
+      .send({ from: ownerId, to: ghostIds[0], description: 'IOU', amount: 12 })
+
+    const res = await user.agent.delete(`/api/trips/${trip.id}`)
+    expect(res.status).toBe(204)
+    expect((await user.agent.get('/api/trips')).body).toEqual([])
+  })
+
+  it('creates and deletes direct charges in the frontend shape', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user)
+
+    const created = await user.agent.post(`/api/trips/${trip.id}/charges`).send({
+      from: ghostIds[0],
+      to: ownerId,
+      description: 'Covered your spa treatment',
+      amount: 65,
+    })
+    expect(created.status).toBe(201)
+    expect(created.body).toEqual({
+      id: expect.any(String),
+      from: ghostIds[0],
+      to: ownerId,
+      description: 'Covered your spa treatment',
+      amount: 65,
+    })
+
+    const del = await user.agent.delete(
+      `/api/trips/${trip.id}/charges/${created.body.id}`,
+    )
+    expect(del.status).toBe(204)
+    const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
+    expect(reloaded!.charges).toEqual([])
+  })
+})
