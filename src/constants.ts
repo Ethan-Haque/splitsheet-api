@@ -1,0 +1,60 @@
+/**
+ * Values vendored from the frontend (`lib/expense-data.ts` / `lib/trips-data.ts`)
+ * so API responses match its types exactly. Keep in sync with the frontend repo.
+ */
+
+export const CATEGORIES = [
+  'Lodging',
+  'Food',
+  'Transport',
+  'Activities',
+  'Groceries',
+  'Drinks',
+  'Other',
+] as const
+
+export type Category = (typeof CATEGORIES)[number]
+
+/** Card covers; the DB stores an index into this list, the API serves the class string. */
+export const COVER_GRADIENTS = [
+  'bg-linear-to-br from-sky-400 via-cyan-500 to-blue-600',
+  'bg-linear-to-br from-pink-300 via-rose-400 to-fuchsia-500',
+  'bg-linear-to-br from-slate-300 via-sky-300 to-indigo-400',
+  'bg-linear-to-br from-teal-300 via-emerald-400 to-amber-300',
+  'bg-linear-to-br from-violet-400 via-purple-400 to-indigo-500',
+  'bg-linear-to-br from-amber-300 via-orange-400 to-rose-400',
+] as const
+
+export const TRIP_STATUSES = ['active', 'upcoming', 'settled'] as const
+export type TripStatus = (typeof TRIP_STATUSES)[number]
+
+export const MEMBER_ROLES = ['owner', 'member'] as const
+
+/** The frontend's `currency` field is a display symbol, not an ISO code. */
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: '$',
+  CAD: '$',
+  AUD: '$',
+  NZD: '$',
+  MXN: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+}
+
+export function currencySymbol(code: string): string {
+  return CURRENCY_SYMBOLS[code] ?? '$'
+}
+
+/** Same rounding as the frontend's `round2`. */
+export function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100
+}
+
+export function dollarsToCents(dollars: number): number {
+  return Math.round(round2(dollars) * 100)
+}
+
+export function centsToDollars(cents: number): number {
+  return cents / 100
+}

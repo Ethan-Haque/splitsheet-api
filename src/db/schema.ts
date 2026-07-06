@@ -1,0 +1,182 @@
+import { sql } from 'drizzle-orm'
+import {
+  check,
+  date,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+import { CATEGORIES, MEMBER_ROLES, TRIP_STATUSES } from '../constants.js'
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+}
+
+export const tripStatusEnum = pgEnum('trip_status', TRIP_STATUSES)
+export const expenseCategoryEnum = pgEnum('expense_category', CATEGORIES)
+export const memberRoleEnum = pgEnum('member_role', MEMBER_ROLES)
+
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    // Normalized to lowercase at the API boundary before insert/lookup.
+    email: text('email').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    displayName: text('display_name').notNull(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('users_email_unique').on(t.email)],
+)
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tokenHash: text('token_hash').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('sessions_token_hash_unique').on(t.tokenHash),
+    index('sessions_user_id_idx').on(t.userId),
+  ],
+)
+
+export const trips = pgTable(
+  'trips',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    name: text('name').notNull(),
+    location: text('location').notNull().default(''),
+    startDate: date('start_date', { mode: 'string' }).notNull(),
+    endDate: date('end_date', { mode: 'string' }).notNull(),
+    currencyCode: text('currency_code').notNull().default('USD'),
+    status: tripStatusEnum('status').notNull().default('upcoming'),
+    coverIndex: smallint('cover_index').notNull().default(0),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    ...timestamps,
+  },
+  (t) => [check('trips_cover_index_range', sql`${t.coverIndex} BETWEEN 0 AND 5`)],
+)
+
+export const tripMembers = pgTable(
+  'trip_members',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    // Null = ghost member (no account yet); claimable through an invite.
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    color: smallint('color').notNull(),
+    role: memberRoleEnum('role').notNull().default('member'),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('trip_members_trip_user_unique')
+      .on(t.tripId, t.userId)
+      .where(sql`${t.userId} IS NOT NULL`),
+    index('trip_members_trip_id_idx').on(t.tripId),
+    check('trip_members_color_range', sql`${t.color} BETWEEN 1 AND 5`),
+  ],
+)
+
+export const expenses = pgTable(
+  'expenses',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    description: text('description').notNull(),
+    category: expenseCategoryEnum('category').notNull(),
+    paidBy: uuid('paid_by')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    amountCents: integer('amount_cents').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index('expenses_trip_date_idx').on(t.tripId, t.date),
+    check('expenses_amount_positive', sql`${t.amountCents} > 0`),
+  ],
+)
+
+export const expenseParticipants = pgTable(
+  'expense_participants',
+  {
+    expenseId: uuid('expense_id')
+      .notNull()
+      .references(() => expenses.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.expenseId, t.memberId] })],
+)
+
+export const charges = pgTable(
+  'charges',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    fromMember: uuid('from_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    toMember: uuid('to_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    description: text('description').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index('charges_trip_id_idx').on(t.tripId),
+    check('charges_amount_positive', sql`${t.amountCents} > 0`),
+    check('charges_from_to_distinct', sql`${t.fromMember} <> ${t.toMember}`),
+  ],
+)
+
+export const tripInvites = pgTable(
+  'trip_invites',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    // If set, the accepting user claims this ghost member row instead of
+    // being added as a brand-new member.
+    claimMemberId: uuid('claim_member_id').references(() => tripMembers.id, {
+      onDelete: 'set null',
+    }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('trip_invites_code_unique').on(t.code)],
+)
