@@ -12,6 +12,7 @@ import { tripsRouter } from './routes/trips.js'
 export function buildApp(): express.Express {
   const app = express()
 
+  app.disable('x-powered-by')
   // Secure cookies must survive a TLS-terminating proxy in production.
   app.set('trust proxy', 1)
 
