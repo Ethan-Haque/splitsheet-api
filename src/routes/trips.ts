@@ -1,0 +1,203 @@
+import { randomBytes } from 'node:crypto'
+import { and, count, eq, inArray, isNull } from 'drizzle-orm'
+import { Router } from 'express'
+import { z } from 'zod'
+import { COVER_GRADIENTS, TRIP_STATUSES } from '../constants.js'
+import { db } from '../db/index.js'
+import {
+  charges,
+  expenses,
+  tripInvites,
+  tripMembers,
+  trips,
+} from '../db/schema.js'
+import { ApiError, validationError } from '../errors.js'
+import {
+  currentTripMember,
+  currentUser,
+  withTripMember,
+} from '../auth/middleware.js'
+import { loadTripJson, loadUserTripsJson } from '../serialize.js'
+import { colorSchema, dateSchema, nameSchema } from '../validation.js'
+import { chargesRouter } from './charges.js'
+import { expensesRouter } from './expenses.js'
+import { membersRouter, nextColor } from './members.js'
+
+const tripNameSchema = z.string().trim().min(1, 'Name is required').max(200)
+
+const createTripSchema = z.object({
+  name: tripNameSchema,
+  location: z.string().trim().max(200).optional(),
+  startDate: dateSchema.optional(),
+  endDate: dateSchema.optional(),
+  status: z.enum(TRIP_STATUSES).optional(),
+  cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }).optional(),
+  currencyCode: z
+    .string()
+    .regex(/^[A-Z]{3}$/, 'Use an ISO 4217 code like USD')
+    .optional(),
+  ghostMembers: z
+    .array(z.object({ name: nameSchema, color: colorSchema.optional() }))
+    .max(49)
+    .optional(),
+})
+
+const patchTripSchema = z
+  .object({
+    name: tripNameSchema,
+    location: z.string().trim().max(200),
+    startDate: dateSchema,
+    endDate: dateSchema,
+    status: z.enum(TRIP_STATUSES),
+    cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }),
+  })
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, {
+    message: 'Provide at least one field to update',
+  })
+
+export const tripsRouter: Router = Router()
+
+tripsRouter.get('/', async (req, res) => {
+  res.json(await loadUserTripsJson(currentUser(req).id))
+})
+
+tripsRouter.post('/', async (req, res) => {
+  const user = currentUser(req)
+  const body = createTripSchema.parse(req.body)
+  const today = new Date().toISOString().slice(0, 10)
+
+  const created = await db.transaction(async (tx) => {
+    const [{ value: tripCount }] = (await tx
+      .select({ value: count() })
+      .from(tripMembers)
+      .where(eq(tripMembers.userId, user.id))) as [{ value: number }]
+
+    const [trip] = await tx
+      .insert(trips)
+      .values({
+        name: body.name,
+        location: body.location ?? '',
+        startDate: body.startDate ?? today,
+        endDate: body.endDate ?? body.startDate ?? today,
+        status: body.status ?? 'upcoming',
+        coverIndex: body.cover
+          ? COVER_GRADIENTS.indexOf(body.cover)
+          : tripCount % COVER_GRADIENTS.length,
+        ...(body.currencyCode ? { currencyCode: body.currencyCode } : {}),
+        createdBy: user.id,
+      })
+      .returning()
+
+    await tx.insert(tripMembers).values({
+      tripId: trip!.id,
+      userId: user.id,
+      name: user.displayName,
+      color: 1,
+      role: 'owner',
+    })
+    if (body.ghostMembers && body.ghostMembers.length > 0) {
+      await tx.insert(tripMembers).values(
+        body.ghostMembers.map((ghost, i) => ({
+          tripId: trip!.id,
+          userId: null,
+          name: ghost.name,
+          color: ghost.color ?? nextColor(i + 1),
+          role: 'member' as const,
+        })),
+      )
+    }
+    return loadTripJson(tx, trip!.id)
+  })
+  res.status(201).json(created)
+})
+
+/** Everything under /:tripId requires membership (404 for non-members). */
+const tripRouter: Router = Router({ mergeParams: true })
+tripsRouter.use('/:tripId', withTripMember, tripRouter)
+
+tripRouter.patch('/', async (req, res) => {
+  const tripId = currentTripMember(req).tripId
+  const body = patchTripSchema.parse(req.body)
+  await db
+    .update(trips)
+    .set({
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.location !== undefined ? { location: body.location } : {}),
+      ...(body.startDate !== undefined ? { startDate: body.startDate } : {}),
+      ...(body.endDate !== undefined ? { endDate: body.endDate } : {}),
+      ...(body.status !== undefined ? { status: body.status } : {}),
+      ...(body.cover !== undefined
+        ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) }
+        : {}),
+    })
+    .where(eq(trips.id, tripId))
+  res.json(await loadTripJson(db, tripId))
+})
+
+tripRouter.delete('/', async (req, res) => {
+  const member = currentTripMember(req)
+  if (member.role !== 'owner') {
+    throw new ApiError(403, 'Only the trip owner can delete a trip')
+  }
+  // Ordered deletes: expenses/charges reference members with ON DELETE
+  // RESTRICT, so children go before members, members before the trip.
+  await db.transaction(async (tx) => {
+    const tripId = member.tripId
+    await tx.delete(charges).where(eq(charges.tripId, tripId))
+    await tx.delete(expenses).where(eq(expenses.tripId, tripId)) // cascades participants
+    await tx.delete(tripInvites).where(eq(tripInvites.tripId, tripId))
+    await tx.delete(tripMembers).where(eq(tripMembers.tripId, tripId))
+    await tx.delete(trips).where(eq(trips.id, tripId))
+  })
+  res.status(204).end()
+})
+
+const inviteBodySchema = z
+  .object({
+    expiresInDays: z.number().int().positive().max(365).optional(),
+    claimMemberId: z.string().uuid('Unknown member').optional(),
+  })
+  .optional()
+
+/** Any member can mint a join code; codes are copy-paste (no email sending). */
+tripRouter.post('/invites', async (req, res) => {
+  const member = currentTripMember(req)
+  const user = currentUser(req)
+  const body = inviteBodySchema.parse(req.body ?? {}) ?? {}
+
+  if (body.claimMemberId) {
+    const [ghost] = await db
+      .select()
+      .from(tripMembers)
+      .where(
+        and(
+          eq(tripMembers.id, body.claimMemberId),
+          eq(tripMembers.tripId, member.tripId),
+          isNull(tripMembers.userId),
+        ),
+      )
+    if (!ghost) {
+      throw validationError({ claimMemberId: 'Not a ghost member of this trip' })
+    }
+  }
+
+  const expiresAt = body.expiresInDays
+    ? new Date(Date.now() + body.expiresInDays * 24 * 60 * 60 * 1000)
+    : null
+  const [invite] = await db
+    .insert(tripInvites)
+    .values({
+      tripId: member.tripId,
+      code: randomBytes(16).toString('base64url'),
+      createdBy: user.id,
+      expiresAt,
+      claimMemberId: body.claimMemberId ?? null,
+    })
+    .returning()
+  res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt })
+})
+
+tripRouter.use('/members', membersRouter)
+tripRouter.use('/expenses', expensesRouter)
+tripRouter.use('/charges', chargesRouter)

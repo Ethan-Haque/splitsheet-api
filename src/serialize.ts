@@ -1,0 +1,149 @@
+import { asc, desc, eq, inArray } from 'drizzle-orm'
+import { COVER_GRADIENTS, centsToDollars, currencySymbol } from './constants.js'
+import { db, type Db, type Tx } from './db/index.js'
+import { charges, expenseParticipants, expenses, tripMembers, trips } from './db/schema.js'
+
+/**
+ * JSON shapes mirroring the frontend types in `lib/expense-data.ts` /
+ * `lib/trips-data.ts`: dollars as floats, dates as yyyy-mm-dd strings,
+ * `cover` as the gradient class string, `currency` as a display symbol.
+ */
+
+export type PersonJson = { id: string; name: string; color: number }
+
+export type ExpenseJson = {
+  id: string
+  date: string
+  description: string
+  category: string
+  paidBy: string
+  amount: number
+  participants: string[]
+}
+
+export type ChargeJson = {
+  id: string
+  from: string
+  to: string
+  description: string
+  amount: number
+}
+
+export type TripJson = {
+  id: string
+  name: string
+  location: string
+  startDate: string
+  endDate: string
+  cover: string
+  status: string
+  currency: string
+  people: PersonJson[]
+  expenses: ExpenseJson[]
+  charges: ChargeJson[]
+}
+
+export function expenseJson(
+  row: typeof expenses.$inferSelect,
+  participantIds: string[],
+): ExpenseJson {
+  return {
+    id: row.id,
+    date: row.date,
+    description: row.description,
+    category: row.category,
+    paidBy: row.paidBy,
+    amount: centsToDollars(row.amountCents),
+    participants: participantIds,
+  }
+}
+
+export function chargeJson(row: typeof charges.$inferSelect): ChargeJson {
+  return {
+    id: row.id,
+    from: row.fromMember,
+    to: row.toMember,
+    description: row.description,
+    amount: centsToDollars(row.amountCents),
+  }
+}
+
+/** Loads full Trip JSON for the given trip ids, newest-created trip first. */
+export async function loadTripsJson(
+  dbx: Db | Tx,
+  tripIds: string[],
+): Promise<TripJson[]> {
+  if (tripIds.length === 0) return []
+
+  const [tripRows, memberRows, expenseRows, chargeRows] = await Promise.all([
+    dbx.select().from(trips).where(inArray(trips.id, tripIds)).orderBy(desc(trips.createdAt)),
+    dbx
+      .select()
+      .from(tripMembers)
+      .where(inArray(tripMembers.tripId, tripIds))
+      .orderBy(asc(tripMembers.createdAt)),
+    dbx
+      .select()
+      .from(expenses)
+      .where(inArray(expenses.tripId, tripIds))
+      .orderBy(asc(expenses.date), asc(expenses.createdAt)),
+    dbx
+      .select()
+      .from(charges)
+      .where(inArray(charges.tripId, tripIds))
+      .orderBy(asc(charges.createdAt)),
+  ])
+
+  const expenseIds = expenseRows.map((e) => e.id)
+  const participantRows =
+    expenseIds.length === 0
+      ? []
+      : await dbx
+          .select()
+          .from(expenseParticipants)
+          .where(inArray(expenseParticipants.expenseId, expenseIds))
+          .orderBy(asc(expenseParticipants.createdAt))
+
+  const participantsByExpense = new Map<string, string[]>()
+  for (const p of participantRows) {
+    const list = participantsByExpense.get(p.expenseId) ?? []
+    list.push(p.memberId)
+    participantsByExpense.set(p.expenseId, list)
+  }
+
+  return tripRows.map((trip) => ({
+    id: trip.id,
+    name: trip.name,
+    location: trip.location,
+    startDate: trip.startDate,
+    endDate: trip.endDate,
+    cover: COVER_GRADIENTS[trip.coverIndex] ?? COVER_GRADIENTS[0],
+    status: trip.status,
+    currency: currencySymbol(trip.currencyCode),
+    people: memberRows
+      .filter((m) => m.tripId === trip.id)
+      .map((m) => ({ id: m.id, name: m.name, color: m.color })),
+    expenses: expenseRows
+      .filter((e) => e.tripId === trip.id)
+      .map((e) => expenseJson(e, participantsByExpense.get(e.id) ?? [])),
+    charges: chargeRows.filter((c) => c.tripId === trip.id).map(chargeJson),
+  }))
+}
+
+export async function loadTripJson(dbx: Db | Tx, tripId: string): Promise<TripJson> {
+  const [trip] = await loadTripsJson(dbx, [tripId])
+  if (!trip) throw new Error(`Trip ${tripId} not found while serializing`)
+  return trip
+}
+
+/** All trips the user belongs to, in full Trip shape, newest first. */
+export async function loadUserTripsJson(userId: string): Promise<TripJson[]> {
+  const memberships = await db
+    .select({ tripId: tripMembers.tripId })
+    .from(tripMembers)
+    .where(eq(tripMembers.userId, userId))
+  return loadTripsJson(
+    db,
+    memberships.map((m) => m.tripId),
+  )
+}

@@ -1,0 +1,64 @@
+import { and, count, eq, isNull } from 'drizzle-orm'
+import { Router } from 'express'
+import { z } from 'zod'
+import { db } from '../db/index.js'
+import { tripInvites, tripMembers } from '../db/schema.js'
+import { ApiError, notFound } from '../errors.js'
+import { currentUser } from '../auth/middleware.js'
+import { loadTripJson } from '../serialize.js'
+import { nextColor } from './members.js'
+
+export const invitesRouter: Router = Router()
+
+/**
+ * Joins the invite's trip. If the invite targets a ghost member that is still
+ * unclaimed, the accepting user claims that row so its expense history
+ * attaches to them; otherwise they are added as a new member.
+ */
+invitesRouter.post('/:code/accept', async (req, res) => {
+  const user = currentUser(req)
+  const code = z.string().min(1).max(100).parse(req.params.code)
+
+  const [invite] = await db.select().from(tripInvites).where(eq(tripInvites.code, code))
+  if (!invite) throw notFound()
+  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
+
+  const trip = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: tripMembers.id })
+      .from(tripMembers)
+      .where(
+        and(eq(tripMembers.tripId, invite.tripId), eq(tripMembers.userId, user.id)),
+      )
+    if (existing) throw new ApiError(409, 'Already a member of this trip')
+
+    let claimed = false
+    if (invite.claimMemberId) {
+      // Guarded update: only claims while the row is still a ghost, so a
+      // concurrent accept cannot steal an already-claimed member.
+      const updated = await tx
+        .update(tripMembers)
+        .set({ userId: user.id })
+        .where(
+          and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)),
+        )
+        .returning({ id: tripMembers.id })
+      claimed = updated.length > 0
+    }
+    if (!claimed) {
+      const [{ value: memberCount }] = (await tx
+        .select({ value: count() })
+        .from(tripMembers)
+        .where(eq(tripMembers.tripId, invite.tripId))) as [{ value: number }]
+      await tx.insert(tripMembers).values({
+        tripId: invite.tripId,
+        userId: user.id,
+        name: user.displayName,
+        color: nextColor(memberCount),
+        role: 'member',
+      })
+    }
+    return loadTripJson(tx, invite.tripId)
+  })
+  res.json(trip)
+})

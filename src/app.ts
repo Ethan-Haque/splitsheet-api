@@ -1,0 +1,31 @@
+import cookieParser from 'cookie-parser'
+import cors from 'cors'
+import express from 'express'
+import { config } from './config.js'
+import { errorHandler } from './errors.js'
+import { requireUser } from './auth/middleware.js'
+import { authRouter } from './auth/routes.js'
+import { healthRouter } from './routes/health.js'
+import { invitesRouter } from './routes/invites.js'
+import { tripsRouter } from './routes/trips.js'
+
+export function buildApp(): express.Express {
+  const app = express()
+
+  // Secure cookies must survive a TLS-terminating proxy in production.
+  app.set('trust proxy', 1)
+
+  // Exact origin + credentials: the session cookie crosses origins in dev
+  // (frontend on :3000, API on :4000), which `origin: '*'` cannot support.
+  app.use(cors({ origin: config.corsOrigin, credentials: true }))
+  app.use(express.json())
+  app.use(cookieParser())
+
+  app.use('/api/health', healthRouter)
+  app.use('/api/auth', authRouter)
+  app.use('/api/trips', requireUser, tripsRouter)
+  app.use('/api/invites', requireUser, invitesRouter)
+
+  app.use(errorHandler)
+  return app
+}
