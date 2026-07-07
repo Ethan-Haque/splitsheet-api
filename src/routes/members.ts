@@ -41,7 +41,9 @@ membersRouter.post('/', async (req, res) => {
       .returning()
     return member!
   })
-  res.status(201).json({ id: created.id, name: created.name, color: created.color })
+  res
+    .status(201)
+    .json({ id: created.id, name: created.name, color: created.color, userId: created.userId })
 })
 
 membersRouter.delete('/:memberId', async (req, res) => {

@@ -9,7 +9,13 @@ import { charges, expenseParticipants, expenses, tripMembers, trips } from './db
  * `cover` as the gradient class string, `currency` as a display symbol.
  */
 
-export type PersonJson = { id: string; name: string; color: number }
+export type PersonJson = {
+  id: string
+  name: string
+  color: number
+  /** Account id of the linked user, or null for ghost members. */
+  userId: string | null
+}
 
 export type ExpenseJson = {
   id: string
@@ -126,7 +132,7 @@ export async function loadTripsJson(
     currency: currencySymbol(trip.currencyCode),
     people: memberRows
       .filter((m) => m.tripId === trip.id)
-      .map((m) => ({ id: m.id, name: m.name, color: m.color })),
+      .map((m) => ({ id: m.id, name: m.name, color: m.color, userId: m.userId })),
     expenses: expenseRows
       .filter((e) => e.tripId === trip.id)
       .map((e) => expenseJson(e, participantsByExpense.get(e.id) ?? [])),
