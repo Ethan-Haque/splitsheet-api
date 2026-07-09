@@ -49,6 +49,12 @@ export async function createTripWithGhosts(
   return { trip, ownerId: owner.id, ghostIds }
 }
 
+/** Befriends `a` and `b` (mutual and immediate) via the API. */
+export async function makeFriends(a: TestUser, b: TestUser): Promise<void> {
+  const res = await a.agent.post('/api/friends').send({ email: b.email })
+  expect(res.status).toBe(201)
+}
+
 export function validExpense(
   paidBy: string,
   participants: string[],

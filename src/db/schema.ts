@@ -57,6 +57,28 @@ export const sessions = pgTable(
   ],
 )
 
+// Mutual friendship stored once as an ordered pair (user_a < user_b), so a
+// single unique index covers both directions. Befriending is immediate — no
+// request/accept flow.
+export const friendships = pgTable(
+  'friendships',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    userA: uuid('user_a')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userB: uuid('user_b')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('friendships_pair_unique').on(t.userA, t.userB),
+    index('friendships_user_b_idx').on(t.userB),
+    check('friendships_ordered_pair', sql`${t.userA} < ${t.userB}`),
+  ],
+)
+
 export const trips = pgTable(
   'trips',
   {

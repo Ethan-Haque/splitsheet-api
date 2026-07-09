@@ -5,6 +5,7 @@ import { config } from './config.js'
 import { errorHandler } from './errors.js'
 import { requireUser } from './auth/middleware.js'
 import { authRouter } from './auth/routes.js'
+import { friendsRouter } from './routes/friends.js'
 import { healthRouter } from './routes/health.js'
 import { invitesRouter } from './routes/invites.js'
 import { tripsRouter } from './routes/trips.js'
@@ -26,6 +27,7 @@ export function buildApp(): express.Express {
   app.use('/api/auth', authRouter)
   app.use('/api/trips', requireUser, tripsRouter)
   app.use('/api/invites', requireUser, invitesRouter)
+  app.use('/api/friends', requireUser, friendsRouter)
 
   app.use(errorHandler)
   return app
