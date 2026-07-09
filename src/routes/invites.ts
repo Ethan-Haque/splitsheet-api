@@ -35,10 +35,11 @@ invitesRouter.post('/:code/accept', async (req, res) => {
     let claimed = false
     if (invite.claimMemberId) {
       // Guarded update: only claims while the row is still a ghost, so a
-      // concurrent accept cannot steal an already-claimed member.
+      // concurrent accept cannot steal an already-claimed member. The ghost's
+      // placeholder name (often an email) gives way to the account's name.
       const updated = await tx
         .update(tripMembers)
-        .set({ userId: user.id })
+        .set({ userId: user.id, name: user.displayName })
         .where(
           and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)),
         )

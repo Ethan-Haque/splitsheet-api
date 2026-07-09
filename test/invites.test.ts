@@ -50,6 +50,9 @@ describe('invites', () => {
     expect(accepted.body.people).toHaveLength(trip.people.length)
     // The claimed member id still owns the expense history.
     expect(accepted.body.expenses[0].paidBy).toBe(ghostId)
+    // The placeholder name gives way to the claimer's display name.
+    const claimed = accepted.body.people.find((p: { id: string }) => p.id === ghostId)
+    expect(claimed.name).toBe('Bob')
 
     // Bob is now a real member through the claimed row.
     const bobTrips = await bob.agent.get('/api/trips')
