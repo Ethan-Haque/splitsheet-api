@@ -26,7 +26,9 @@ export function buildApp(): express.Express {
   app.use('/api/health', healthRouter)
   app.use('/api/auth', authRouter)
   app.use('/api/trips', requireUser, tripsRouter)
-  app.use('/api/invites', requireUser, invitesRouter)
+  // Invites carry their own auth: the preview route is public so an invite
+  // link can show the trip name before the recipient signs in.
+  app.use('/api/invites', invitesRouter)
   app.use('/api/friends', requireUser, friendsRouter)
 
   app.use(errorHandler)

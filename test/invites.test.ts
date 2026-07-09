@@ -1,8 +1,9 @@
 import { eq } from 'drizzle-orm'
+import request from 'supertest'
 import { describe, expect, it } from 'vitest'
 import { db } from '../src/db/index.js'
 import { tripInvites } from '../src/db/schema.js'
-import { createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
+import { app, createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
 
 describe('invites', () => {
   it('grants trip access on acceptance as a new member', async () => {
@@ -138,5 +139,38 @@ describe('invites', () => {
     expect(accepted.status).toBe(200)
     const ghost = accepted.body.people.find((p: { id: string }) => p.id === ghostIds[0])
     expect(ghost.name).toBe('Ghost 1')
+  })
+
+  it('previews an invite without authentication', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ expiresInDays: 7 })
+
+    const res = await request(app).get(`/api/invites/${invite.body.code}`)
+    expect(res.status).toBe(200)
+    // Only the greeting fields — nothing that identifies the trip.
+    expect(res.body).toEqual({ tripName: trip.name, expiresAt: invite.body.expiresAt })
+  })
+
+  it('404s previews of unknown and expired codes identically', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ expiresInDays: 1 })
+    await db
+      .update(tripInvites)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(tripInvites.code, invite.body.code))
+
+    const unknown = await request(app).get('/api/invites/nope')
+    const expired = await request(app).get(`/api/invites/${invite.body.code}`)
+    const overlong = await request(app).get(`/api/invites/${'x'.repeat(101)}`)
+    for (const res of [unknown, expired, overlong]) {
+      expect(res.status).toBe(404)
+      expect(res.body).toEqual({ error: 'Not found' })
+    }
   })
 })

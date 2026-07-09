@@ -1,23 +1,48 @@
 import { and, count, eq, isNull } from 'drizzle-orm'
 import { Router } from 'express'
-import { z } from 'zod'
 import { db } from '../db/index.js'
-import { tripInvites, tripMembers } from '../db/schema.js'
+import { tripInvites, tripMembers, trips } from '../db/schema.js'
 import { notFound } from '../errors.js'
-import { currentUser } from '../auth/middleware.js'
+import { currentUser, requireUser } from '../auth/middleware.js'
 import { loadTripJson } from '../serialize.js'
 import { nextColor } from './members.js'
 
 export const invitesRouter: Router = Router()
+
+// Missing, expired, and malformed codes all 404 identically so the response
+// never reveals whether a code ever existed.
+function validCode(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw || raw.length > 100) throw notFound()
+  return raw
+}
+
+/**
+ * Public preview for invite links: just enough to render "You've been invited
+ * to join {trip}" before the recipient signs in. Deliberately omits the trip
+ * id and everything else about the trip.
+ */
+invitesRouter.get('/:code', async (req, res) => {
+  const code = validCode(req.params.code)
+
+  const [invite] = await db
+    .select({ tripName: trips.name, expiresAt: tripInvites.expiresAt })
+    .from(tripInvites)
+    .innerJoin(trips, eq(trips.id, tripInvites.tripId))
+    .where(eq(tripInvites.code, code))
+  if (!invite) throw notFound()
+  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
+
+  res.json({ tripName: invite.tripName, expiresAt: invite.expiresAt })
+})
 
 /**
  * Joins the invite's trip. If the invite targets a ghost member that is still
  * unclaimed, the accepting user claims that row so its expense history
  * attaches to them; otherwise they are added as a new member.
  */
-invitesRouter.post('/:code/accept', async (req, res) => {
+invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
   const user = currentUser(req)
-  const code = z.string().min(1).max(100).parse(req.params.code)
+  const code = validCode(req.params.code)
 
   const [invite] = await db.select().from(tripInvites).where(eq(tripInvites.code, code))
   if (!invite) throw notFound()
