@@ -1,46 +1,98 @@
-import { and, count, eq, or } from 'drizzle-orm'
+import { and, eq, or } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db/index.js'
-import { charges, expenseParticipants, expenses, tripMembers } from '../db/schema.js'
-import { ApiError, notFound } from '../errors.js'
-import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
+import { charges, expenseParticipants, expenses, tripMembers, users } from '../db/schema.js'
+import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
+import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
 import { colorSchema, nameSchema } from '../validation.js'
+import { friendIdsOf } from './friends.js'
 
-const memberBodySchema = z.object({
-  name: nameSchema,
-  color: colorSchema.optional(),
-})
+const memberBodySchema = z
+  .object({
+    name: nameSchema.optional(),
+    userId: z.string().uuid('Unknown user').optional(),
+    color: colorSchema.optional(),
+  })
+  .refine((b) => (b.name !== undefined) !== (b.userId !== undefined), {
+    message: 'Provide exactly one of name or userId',
+  })
 
 /** Cycles palette colors 1–5 by how many members the trip already has. */
 export function nextColor(existingCount: number): number {
   return (existingCount % 5) + 1
 }
 
+/** The least-used palette color among `existing` (ties go to the lowest). */
+export function leastUsedColor(existing: number[]): number {
+  const counts = [0, 0, 0, 0, 0]
+  for (const color of existing) {
+    if (color >= 1 && color <= 5) counts[color - 1]!++
+  }
+  return counts.indexOf(Math.min(...counts)) + 1
+}
+
 export const membersRouter: Router = Router({ mergeParams: true })
 
-/** Adds a ghost member (no linked account; claimable later via an invite). */
+/**
+ * Adds a member: either a ghost by `name` (no linked account; claimable later
+ * via an invite) or a linked member by `userId` (must be a friend of the
+ * caller — member user ids are visible to the whole trip, and friendship is
+ * what authorizes pulling someone in without an invite code).
+ */
 membersRouter.post('/', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const body = memberBodySchema.parse(req.body)
 
-  const created = await db.transaction(async (tx) => {
-    const [{ value: existing }] = (await tx
-      .select({ value: count() })
-      .from(tripMembers)
-      .where(eq(tripMembers.tripId, tripId))) as [{ value: number }]
-    const [member] = await tx
-      .insert(tripMembers)
-      .values({
-        tripId,
-        userId: null,
-        name: body.name,
-        color: body.color ?? nextColor(existing),
-        role: 'member',
-      })
-      .returning()
-    return member!
-  })
+  let name = body.name
+  if (body.userId !== undefined) {
+    const friends = await friendIdsOf(db, currentUser(req).id)
+    if (!friends.has(body.userId)) {
+      throw validationError({ userId: 'Not in your friends list' })
+    }
+    const [target] = await db
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, body.userId))
+    if (!target) throw validationError({ userId: 'Unknown user' })
+    name = target.displayName
+  }
+
+  let created
+  try {
+    created = await db.transaction(async (tx) => {
+      if (body.userId !== undefined) {
+        const [existing] = await tx
+          .select({ id: tripMembers.id })
+          .from(tripMembers)
+          .where(
+            and(eq(tripMembers.tripId, tripId), eq(tripMembers.userId, body.userId)),
+          )
+        if (existing) throw new ApiError(409, 'Already a member of this trip')
+      }
+      const colors = await tx
+        .select({ color: tripMembers.color })
+        .from(tripMembers)
+        .where(eq(tripMembers.tripId, tripId))
+      const [inserted] = await tx
+        .insert(tripMembers)
+        .values({
+          tripId,
+          userId: body.userId ?? null,
+          name: name!,
+          color: body.color ?? leastUsedColor(colors.map((c) => c.color)),
+          role: 'member',
+        })
+        .returning()
+      return inserted!
+    })
+  } catch (err) {
+    // A concurrent add of the same user slips past the pre-check and lands on
+    // the partial unique index instead.
+    if (isUniqueViolation(err)) throw new ApiError(409, 'Already a member of this trip')
+    throw err
+  }
   res
     .status(201)
     .json({ id: created.id, name: created.name, color: created.color, userId: created.userId })

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { COVER_GRADIENTS } from '../src/constants.js'
-import { createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
+import {
+  createTrip,
+  createTripWithGhosts,
+  makeFriends,
+  registerUser,
+  validExpense,
+} from './helpers.js'
 import type { TripJson } from '../src/serialize.js'
 
 describe('trips', () => {
@@ -37,11 +43,59 @@ describe('trips', () => {
       currency: '$',
     })
     expect(trip.people).toEqual([
-      { id: expect.any(String), name: 'Maya', color: 1 },
-      { id: expect.any(String), name: 'Leo', color: 2 },
+      { id: expect.any(String), name: 'Maya', color: 1, userId: user.id },
+      { id: expect.any(String), name: 'Leo', color: 2, userId: null },
     ])
     expect(trip.expenses).toEqual([])
     expect(trip.charges).toEqual([])
+  })
+
+  it('creates a trip with linked friends and ghosts together', async () => {
+    const maya = await registerUser('Maya')
+    const leo = await registerUser('Leo')
+    await makeFriends(maya, leo)
+
+    const trip = await createTrip(maya, {
+      memberUserIds: [leo.id],
+      ghostMembers: [{ name: 'Sam' }],
+    })
+    expect(trip.people).toEqual([
+      { id: expect.any(String), name: 'Maya', color: 1, userId: maya.id },
+      { id: expect.any(String), name: 'Leo', color: 2, userId: leo.id },
+      { id: expect.any(String), name: 'Sam', color: 3, userId: null },
+    ])
+
+    const leoTrips = (await leo.agent.get('/api/trips')).body as TripJson[]
+    expect(leoTrips.map((t) => t.id)).toContain(trip.id)
+  })
+
+  it('rejects trip creation with non-friends or the creator in memberUserIds', async () => {
+    const maya = await registerUser('Maya')
+    const stranger = await registerUser('Stranger')
+
+    const notFriend = await maya.agent.post('/api/trips').send({
+      name: 'Nope',
+      memberUserIds: [stranger.id],
+    })
+    expect(notFriend.status).toBe(400)
+    expect(notFriend.body.fields.memberUserIds).toBeDefined()
+
+    const self = await maya.agent.post('/api/trips').send({
+      name: 'Nope',
+      memberUserIds: [maya.id],
+    })
+    expect(self.status).toBe(400)
+  })
+
+  it('keeps trip membership when a friendship is removed', async () => {
+    const maya = await registerUser('Maya')
+    const leo = await registerUser('Leo')
+    await makeFriends(maya, leo)
+    const trip = await createTrip(maya, { memberUserIds: [leo.id] })
+
+    await maya.agent.delete(`/api/friends/${leo.id}`)
+    const leoTrips = (await leo.agent.get('/api/trips')).body as TripJson[]
+    expect(leoTrips.map((t) => t.id)).toContain(trip.id)
   })
 
   it('cycles default covers and lists newest trip first', async () => {

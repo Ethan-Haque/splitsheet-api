@@ -10,6 +10,7 @@ import {
   tripInvites,
   tripMembers,
   trips,
+  users,
 } from '../db/schema.js'
 import { ApiError, validationError } from '../errors.js'
 import {
@@ -21,6 +22,7 @@ import { loadTripJson, loadUserTripsJson } from '../serialize.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { chargesRouter } from './charges.js'
 import { expensesRouter } from './expenses.js'
+import { friendIdsOf } from './friends.js'
 import { membersRouter, nextColor } from './members.js'
 
 const tripNameSchema = z.string().trim().min(1, 'Name is required').max(200)
@@ -40,6 +42,8 @@ const createTripSchema = z.object({
     .array(z.object({ name: nameSchema, color: colorSchema.optional() }))
     .max(49)
     .optional(),
+  // Friends of the creator, added as linked members alongside the ghosts.
+  memberUserIds: z.array(z.string().uuid()).max(49).optional(),
 })
 
 const patchTripSchema = z
@@ -66,6 +70,27 @@ tripsRouter.post('/', async (req, res) => {
   const user = currentUser(req)
   const body = createTripSchema.parse(req.body)
   const today = new Date().toISOString().slice(0, 10)
+
+  const memberUserIds = body.memberUserIds ?? []
+  let linkedMembers: { id: string; displayName: string }[] = []
+  if (memberUserIds.length > 0) {
+    if (memberUserIds.includes(user.id)) {
+      throw validationError({ memberUserIds: 'You are already on the trip' })
+    }
+    if (new Set(memberUserIds).size !== memberUserIds.length) {
+      throw validationError({ memberUserIds: 'Duplicate members' })
+    }
+    const friends = await friendIdsOf(db, user.id)
+    if (memberUserIds.some((id) => !friends.has(id))) {
+      throw validationError({
+        memberUserIds: 'Everyone added must be in your friends list',
+      })
+    }
+    linkedMembers = await db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(inArray(users.id, memberUserIds))
+  }
 
   const created = await db.transaction(async (tx) => {
     const [{ value: tripCount }] = (await tx
@@ -96,13 +121,25 @@ tripsRouter.post('/', async (req, res) => {
       color: 1,
       role: 'owner',
     })
+    // Colors continue past the owner's color 1: linked friends first, ghosts after.
+    if (linkedMembers.length > 0) {
+      await tx.insert(tripMembers).values(
+        linkedMembers.map((friend, i) => ({
+          tripId: trip!.id,
+          userId: friend.id,
+          name: friend.displayName,
+          color: nextColor(i + 1),
+          role: 'member' as const,
+        })),
+      )
+    }
     if (body.ghostMembers && body.ghostMembers.length > 0) {
       await tx.insert(tripMembers).values(
         body.ghostMembers.map((ghost, i) => ({
           tripId: trip!.id,
           userId: null,
           name: ghost.name,
-          color: ghost.color ?? nextColor(i + 1),
+          color: ghost.color ?? nextColor(linkedMembers.length + i + 1),
           role: 'member' as const,
         })),
       )
