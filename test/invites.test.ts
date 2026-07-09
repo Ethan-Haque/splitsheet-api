@@ -108,7 +108,7 @@ describe('invites', () => {
     expect((await bob.agent.get('/api/trips')).body).toEqual([])
   })
 
-  it('409s when accepting a trip you already belong to', async () => {
+  it('returns the trip when accepting one you already belong to', async () => {
     const alice = await registerUser('Alice')
     const trip = await createTrip(alice)
     const invite = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
@@ -116,10 +116,27 @@ describe('invites', () => {
     const bob = await registerUser('Bob')
     await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
     const again = await bob.agent.post(`/api/invites/${invite.body.code}/accept`)
-    expect(again.status).toBe(409)
+    expect(again.status).toBe(200)
+    expect(again.body.id).toBe(trip.id)
+    // The second accept did not add a duplicate member.
+    expect(again.body.people).toHaveLength(trip.people.length + 1)
 
-    // The owner accepting their own invite is also a 409.
+    // The owner opening their own invite also just gets the trip back.
     const self = await alice.agent.post(`/api/invites/${invite.body.code}/accept`)
-    expect(self.status).toBe(409)
+    expect(self.status).toBe(200)
+    expect(self.body.people).toHaveLength(trip.people.length + 1)
+  })
+
+  it('leaves the ghost unclaimed when an existing member opens a claim invite', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+
+    const accepted = await alice.agent.post(`/api/invites/${invite.body.code}/accept`)
+    expect(accepted.status).toBe(200)
+    const ghost = accepted.body.people.find((p: { id: string }) => p.id === ghostIds[0])
+    expect(ghost.name).toBe('Ghost 1')
   })
 })

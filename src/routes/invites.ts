@@ -3,7 +3,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db/index.js'
 import { tripInvites, tripMembers } from '../db/schema.js'
-import { ApiError, notFound } from '../errors.js'
+import { notFound } from '../errors.js'
 import { currentUser } from '../auth/middleware.js'
 import { loadTripJson } from '../serialize.js'
 import { nextColor } from './members.js'
@@ -30,7 +30,10 @@ invitesRouter.post('/:code/accept', async (req, res) => {
       .where(
         and(eq(tripMembers.tripId, invite.tripId), eq(tripMembers.userId, user.id)),
       )
-    if (existing) throw new ApiError(409, 'Already a member of this trip')
+    // Accepting is idempotent: re-opening a link you already redeemed just
+    // returns the trip, and an existing member who opens someone else's claim
+    // link never steals the ghost row.
+    if (existing) return loadTripJson(tx, invite.tripId)
 
     let claimed = false
     if (invite.claimMemberId) {
