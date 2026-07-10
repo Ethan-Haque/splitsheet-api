@@ -93,9 +93,13 @@ membersRouter.post('/', async (req, res) => {
     if (isUniqueViolation(err)) throw new ApiError(409, 'Already a member of this trip')
     throw err
   }
-  res
-    .status(201)
-    .json({ id: created.id, name: created.name, color: created.color, userId: created.userId })
+  res.status(201).json({
+    id: created.id,
+    name: created.name,
+    color: created.color,
+    userId: created.userId,
+    role: created.role,
+  })
 })
 
 membersRouter.delete('/:memberId', async (req, res) => {

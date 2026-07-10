@@ -43,8 +43,8 @@ describe('trips', () => {
       currency: '$',
     })
     expect(trip.people).toEqual([
-      { id: expect.any(String), name: 'Maya', color: 1, userId: user.id },
-      { id: expect.any(String), name: 'Leo', color: 2, userId: null },
+      { id: expect.any(String), name: 'Maya', color: 1, userId: user.id, role: 'owner' },
+      { id: expect.any(String), name: 'Leo', color: 2, userId: null, role: 'member' },
     ])
     expect(trip.expenses).toEqual([])
     expect(trip.charges).toEqual([])
@@ -60,9 +60,9 @@ describe('trips', () => {
       ghostMembers: [{ name: 'Sam' }],
     })
     expect(trip.people).toEqual([
-      { id: expect.any(String), name: 'Maya', color: 1, userId: maya.id },
-      { id: expect.any(String), name: 'Leo', color: 2, userId: leo.id },
-      { id: expect.any(String), name: 'Sam', color: 3, userId: null },
+      { id: expect.any(String), name: 'Maya', color: 1, userId: maya.id, role: 'owner' },
+      { id: expect.any(String), name: 'Leo', color: 2, userId: leo.id, role: 'member' },
+      { id: expect.any(String), name: 'Sam', color: 3, userId: null, role: 'member' },
     ])
 
     const leoTrips = (await leo.agent.get('/api/trips')).body as TripJson[]

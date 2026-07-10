@@ -15,6 +15,7 @@ export type PersonJson = {
   color: number
   /** Account id of the linked user, or null for ghost members. */
   userId: string | null
+  role: 'owner' | 'member'
 }
 
 export type ExpenseJson = {
@@ -132,7 +133,13 @@ export async function loadTripsJson(
     currency: currencySymbol(trip.currencyCode),
     people: memberRows
       .filter((m) => m.tripId === trip.id)
-      .map((m) => ({ id: m.id, name: m.name, color: m.color, userId: m.userId })),
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        userId: m.userId,
+        role: m.role,
+      })),
     expenses: expenseRows
       .filter((e) => e.tripId === trip.id)
       .map((e) => expenseJson(e, participantsByExpense.get(e.id) ?? [])),
