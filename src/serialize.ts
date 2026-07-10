@@ -33,6 +33,16 @@ export type ExpenseJson = {
   paidBy: string
   amount: number
   participants: string[]
+  splitMode: string
+  /** Per-member share weights ('shares') or dollars ('exact'); absent for 'equal'. */
+  splits?: Record<string, number>
+}
+
+/** The per-participant columns needed to serialize an expense's split. */
+export type ParticipantRow = {
+  memberId: string
+  shareUnits: number | null
+  amountCents: number | null
 }
 
 export type ChargeJson = {
@@ -71,8 +81,16 @@ export type TripJson = {
 
 export function expenseJson(
   row: typeof expenses.$inferSelect,
-  participantIds: string[],
+  participants: ParticipantRow[],
 ): ExpenseJson {
+  let splits: Record<string, number> | undefined
+  if (row.splitMode === 'shares') {
+    splits = Object.fromEntries(participants.map((p) => [p.memberId, p.shareUnits ?? 1]))
+  } else if (row.splitMode === 'exact') {
+    splits = Object.fromEntries(
+      participants.map((p) => [p.memberId, centsToDollars(p.amountCents ?? 0)]),
+    )
+  }
   return {
     id: row.id,
     date: row.date,
@@ -80,7 +98,9 @@ export function expenseJson(
     category: row.category,
     paidBy: row.paidBy,
     amount: centsToDollars(row.amountCents),
-    participants: participantIds,
+    participants: participants.map((p) => p.memberId),
+    splitMode: row.splitMode,
+    ...(splits ? { splits } : {}),
   }
 }
 
@@ -150,10 +170,10 @@ export async function loadTripsJson(
           .where(inArray(expenseParticipants.expenseId, expenseIds))
           .orderBy(asc(expenseParticipants.createdAt))
 
-  const participantsByExpense = new Map<string, string[]>()
+  const participantsByExpense = new Map<string, ParticipantRow[]>()
   for (const p of participantRows) {
     const list = participantsByExpense.get(p.expenseId) ?? []
-    list.push(p.memberId)
+    list.push(p)
     participantsByExpense.set(p.expenseId, list)
   }
 

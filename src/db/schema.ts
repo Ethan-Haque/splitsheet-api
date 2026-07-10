@@ -13,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
-import { CATEGORIES, MEMBER_ROLES, TRIP_STATUSES } from '../constants.js'
+import { CATEGORIES, MEMBER_ROLES, SPLIT_MODES, TRIP_STATUSES } from '../constants.js'
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -26,6 +26,7 @@ const timestamps = {
 export const tripStatusEnum = pgEnum('trip_status', TRIP_STATUSES)
 export const expenseCategoryEnum = pgEnum('expense_category', CATEGORIES)
 export const memberRoleEnum = pgEnum('member_role', MEMBER_ROLES)
+export const splitModeEnum = pgEnum('split_mode', SPLIT_MODES)
 
 export const users = pgTable(
   'users',
@@ -135,6 +136,7 @@ export const expenses = pgTable(
       .notNull()
       .references(() => tripMembers.id, { onDelete: 'restrict' }),
     amountCents: integer('amount_cents').notNull(),
+    splitMode: splitModeEnum('split_mode').notNull().default('equal'),
     ...timestamps,
   },
   (t) => [
@@ -152,9 +154,16 @@ export const expenseParticipants = pgTable(
     memberId: uuid('member_id')
       .notNull()
       .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    // Split weight ('shares' mode) / exact cents ('exact' mode); null for 'equal'.
+    shareUnits: integer('share_units'),
+    amountCents: integer('amount_cents'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.expenseId, t.memberId] })],
+  (t) => [
+    primaryKey({ columns: [t.expenseId, t.memberId] }),
+    check('expense_participants_share_units_positive', sql`${t.shareUnits} IS NULL OR ${t.shareUnits} > 0`),
+    check('expense_participants_amount_positive', sql`${t.amountCents} IS NULL OR ${t.amountCents} > 0`),
+  ],
 )
 
 export const charges = pgTable(

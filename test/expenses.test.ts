@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { BALANCE_EPSILON, computeBalances, round2 } from './frontend-math.js'
+import {
+  BALANCE_EPSILON,
+  computeBalances,
+  round2,
+  shareOf,
+} from './frontend-math.js'
 import { createTripWithGhosts, registerUser, validExpense } from './helpers.js'
 import type { TripJson } from '../src/serialize.js'
 
@@ -20,6 +25,7 @@ describe('expenses', () => {
       paidBy: ownerId,
       amount: 80,
       participants: ghostIds,
+      splitMode: 'equal',
     })
 
     const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
@@ -114,6 +120,153 @@ describe('expenses', () => {
       .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
       .send({ participants: [] })
     expect(bad.status).toBe(400)
+  })
+
+  it('creates a weighted (shares) split whose cents sum exactly', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 2)
+    const participants = [ownerId, ...ghostIds]
+
+    const res = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, participants, {
+        amount: 100,
+        splitMode: 'shares',
+        splits: { [ownerId]: 1, [ghostIds[0]!]: 1, [ghostIds[1]!]: 2 },
+      }),
+    )
+    expect(res.status).toBe(201)
+    expect(res.body.splitMode).toBe('shares')
+    expect(res.body.splits).toEqual({
+      [ownerId]: 1,
+      [ghostIds[0]!]: 1,
+      [ghostIds[1]!]: 2,
+    })
+
+    const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
+    const expense = reloaded!.expenses[0]!
+    const shares = participants.map((id) => shareOf(expense, id))
+    // 100.00 at 1:1:2 → 25.00 + 25.00 + 50.00; always sums to the total.
+    expect(shares.reduce((s, v) => s + v, 0)).toBeCloseTo(100, 10)
+    expect(shareOf(expense, ghostIds[1]!)).toBe(50)
+
+    const balances = computeBalances(reloaded!)
+    const net = Object.values(balances).reduce((s, v) => s + v, 0)
+    expect(Math.abs(net)).toBeLessThan(BALANCE_EPSILON)
+  })
+
+  it('distributes indivisible cents deterministically in shares mode', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 2)
+    const participants = [ownerId, ...ghostIds]
+
+    const res = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, participants, {
+        amount: 100,
+        splitMode: 'shares',
+        splits: { [ownerId]: 1, [ghostIds[0]!]: 1, [ghostIds[1]!]: 1 },
+      }),
+    )
+    expect(res.status).toBe(201)
+
+    const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
+    const expense = reloaded!.expenses[0]!
+    const cents = participants
+      .map((id) => Math.round(shareOf(expense, id) * 100))
+      .sort((a, b) => a - b)
+    expect(cents).toEqual([3333, 3333, 3334])
+  })
+
+  it('creates an exact split and rejects sums that miss the total', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 1)
+    const participants = [ownerId, ghostIds[0]!]
+
+    const bad = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, participants, {
+        amount: 90,
+        splitMode: 'exact',
+        splits: { [ownerId]: 30, [ghostIds[0]!]: 50 },
+      }),
+    )
+    expect(bad.status).toBe(400)
+    expect(bad.body.fields.splits).toBeDefined()
+
+    const res = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, participants, {
+        amount: 90,
+        splitMode: 'exact',
+        splits: { [ownerId]: 30.25, [ghostIds[0]!]: 59.75 },
+      }),
+    )
+    expect(res.status).toBe(201)
+    expect(res.body.splits).toEqual({ [ownerId]: 30.25, [ghostIds[0]!]: 59.75 })
+
+    const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
+    expect(shareOf(reloaded!.expenses[0]!, ghostIds[0]!)).toBe(59.75)
+  })
+
+  it('rejects malformed splits', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 1)
+    const participants = [ownerId, ghostIds[0]!]
+
+    // Shares mode with a missing / fractional / zero weight.
+    for (const splits of [
+      { [ownerId]: 1 },
+      { [ownerId]: 1.5, [ghostIds[0]!]: 1 },
+      { [ownerId]: 0, [ghostIds[0]!]: 1 },
+    ]) {
+      const res = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+        validExpense(ownerId, participants, { splitMode: 'shares', splits }),
+      )
+      expect(res.status).toBe(400)
+    }
+
+    // Splits naming a non-participant.
+    const stranger = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, [ownerId], {
+        splitMode: 'shares',
+        splits: { [ownerId]: 1, [ghostIds[0]!]: 1 },
+      }),
+    )
+    expect(stranger.status).toBe(400)
+
+    // Equal mode with stray per-person values.
+    const stray = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
+      validExpense(ownerId, participants, { splits: { [ownerId]: 1 } }),
+    )
+    expect(stray.status).toBe(400)
+  })
+
+  it('patches an expense between split modes', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 1)
+    const participants = [ownerId, ghostIds[0]!]
+    const created = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, participants, { amount: 90 }))
+
+    // equal → exact
+    const toExact = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ splitMode: 'exact', splits: { [ownerId]: 60, [ghostIds[0]!]: 30 } })
+    expect(toExact.status).toBe(200)
+    expect(toExact.body.splitMode).toBe('exact')
+    expect(toExact.body.splits).toEqual({ [ownerId]: 60, [ghostIds[0]!]: 30 })
+
+    // Changing the amount of an exact split without new splits fails the sum check.
+    const badAmount = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ amount: 100 })
+    expect(badAmount.status).toBe(400)
+
+    // exact → equal drops the per-person values.
+    const backToEqual = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ splitMode: 'equal' })
+    expect(backToEqual.status).toBe(200)
+    expect(backToEqual.body.splitMode).toBe('equal')
+    expect(backToEqual.body.splits).toBeUndefined()
   })
 
   it('deletes an expense', async () => {

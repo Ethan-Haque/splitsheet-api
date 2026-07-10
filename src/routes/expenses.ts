@@ -1,12 +1,12 @@
 import { and, eq } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
-import { CATEGORIES } from '../constants.js'
+import { CATEGORIES, SPLIT_MODES, type SplitMode } from '../constants.js'
 import { db, type Tx } from '../db/index.js'
 import { expenseParticipants, expenses } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
 import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
-import { expenseJson, type ExpenseJson } from '../serialize.js'
+import { expenseJson, type ExpenseJson, type ParticipantRow } from '../serialize.js'
 import {
   amountSchema,
   amountToCents,
@@ -26,9 +26,80 @@ const expenseBodySchema = z.object({
     .array(z.string().uuid('Unknown member'))
     .min(1, 'At least one participant is required')
     .max(100),
+  splitMode: z.enum(SPLIT_MODES).optional(),
+  // Per-participant share weights ('shares') or dollars ('exact').
+  splits: z.record(z.string().uuid('Unknown member'), z.number()).optional(),
 })
 
 type ExpenseBody = z.infer<typeof expenseBodySchema>
+
+/**
+ * Validates a split against its participants and returns the per-participant
+ * rows to store. Shares must be positive integers; exact amounts must sum to
+ * the expense total to the cent.
+ */
+function participantRows(
+  mode: SplitMode,
+  participants: string[],
+  splits: Record<string, number> | undefined,
+  amountCents: number,
+  fieldPrefix = '',
+): ParticipantRow[] {
+  if (mode === 'equal') {
+    if (splits && Object.keys(splits).length > 0) {
+      throw validationError({
+        [`${fieldPrefix}splits`]: 'Equal splits take no per-person values',
+      })
+    }
+    return participants.map((memberId) => ({
+      memberId,
+      shareUnits: null,
+      amountCents: null,
+    }))
+  }
+
+  for (const key of Object.keys(splits ?? {})) {
+    if (!participants.includes(key)) {
+      throw validationError({
+        [`${fieldPrefix}splits`]: 'Splits reference someone outside the participants',
+      })
+    }
+  }
+
+  if (mode === 'shares') {
+    return participants.map((memberId) => {
+      const units = splits?.[memberId]
+      if (units === undefined || !Number.isInteger(units) || units < 1 || units > 1_000_000) {
+        throw validationError({
+          [`${fieldPrefix}splits`]: 'Every participant needs a whole share of at least 1',
+        })
+      }
+      return { memberId, shareUnits: units, amountCents: null }
+    })
+  }
+
+  // mode === 'exact'
+  const rows = participants.map((memberId) => {
+    const dollars = splits?.[memberId]
+    if (dollars === undefined || !Number.isFinite(dollars) || dollars <= 0) {
+      throw validationError({
+        [`${fieldPrefix}splits`]: 'Every participant needs an amount above zero',
+      })
+    }
+    return {
+      memberId,
+      shareUnits: null,
+      amountCents: amountToCents(dollars, `${fieldPrefix}splits`),
+    }
+  })
+  const sum = rows.reduce((s, r) => s + (r.amountCents ?? 0), 0)
+  if (sum !== amountCents) {
+    throw validationError({
+      [`${fieldPrefix}splits`]: 'Per-person amounts must add up to the total',
+    })
+  }
+  return rows
+}
 
 /**
  * Validates member references and inserts one expense with its participants.
@@ -47,6 +118,8 @@ async function insertExpense(
     assertMember(members, memberId, `${fieldPrefix}participants.${i}`)
   }
   const amountCents = amountToCents(body.amount, `${fieldPrefix}amount`)
+  const splitMode = body.splitMode ?? 'equal'
+  const rows = participantRows(splitMode, participants, body.splits, amountCents, fieldPrefix)
 
   const [expense] = await tx
     .insert(expenses)
@@ -57,12 +130,13 @@ async function insertExpense(
       category: body.category,
       paidBy: body.paidBy,
       amountCents,
+      splitMode,
     })
     .returning()
   await tx
     .insert(expenseParticipants)
-    .values(participants.map((memberId) => ({ expenseId: expense!.id, memberId })))
-  return expenseJson(expense!, participants)
+    .values(rows.map((row) => ({ expenseId: expense!.id, ...row })))
+  return expenseJson(expense!, rows)
 }
 
 export const expensesRouter: Router = Router({ mergeParams: true })
@@ -126,6 +200,40 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       }
     }
 
+    const existingRows = await tx
+      .select({
+        memberId: expenseParticipants.memberId,
+        shareUnits: expenseParticipants.shareUnits,
+        amountCents: expenseParticipants.amountCents,
+      })
+      .from(expenseParticipants)
+      .where(eq(expenseParticipants.expenseId, expenseId))
+      .orderBy(expenseParticipants.createdAt)
+
+    // Validate the merged result: any patched field combines with what's
+    // stored, so a partial patch can't leave the split inconsistent.
+    const effectiveMode = body.splitMode ?? existing.splitMode
+    const effectiveParticipants = participants ?? existingRows.map((r) => r.memberId)
+    const effectiveAmountCents =
+      body.amount !== undefined ? amountToCents(body.amount, 'amount') : existing.amountCents
+    const effectiveSplits =
+      body.splits !== undefined
+        ? body.splits
+        : effectiveMode === 'equal'
+          ? undefined
+          : Object.fromEntries(
+              existingRows.map((r) => [
+                r.memberId,
+                existing.splitMode === 'exact' ? (r.amountCents ?? 0) / 100 : (r.shareUnits ?? 1),
+              ]),
+            )
+    const rows = participantRows(
+      effectiveMode,
+      effectiveParticipants,
+      effectiveSplits,
+      effectiveAmountCents,
+    )
+
     const [expense] = await tx
       .update(expenses)
       .set({
@@ -133,30 +241,19 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
         ...(body.description !== undefined ? { description: body.description } : {}),
         ...(body.category !== undefined ? { category: body.category } : {}),
         ...(body.paidBy !== undefined ? { paidBy: body.paidBy } : {}),
-        ...(body.amount !== undefined
-          ? { amountCents: amountToCents(body.amount, 'amount') }
-          : {}),
+        amountCents: effectiveAmountCents,
+        splitMode: effectiveMode,
       })
       .where(eq(expenses.id, expenseId))
       .returning()
 
-    let participantIds = participants
-    if (participants) {
-      await tx
-        .delete(expenseParticipants)
-        .where(eq(expenseParticipants.expenseId, expenseId))
-      await tx
-        .insert(expenseParticipants)
-        .values(participants.map((memberId) => ({ expenseId, memberId })))
-    } else {
-      const rows = await tx
-        .select({ memberId: expenseParticipants.memberId })
-        .from(expenseParticipants)
-        .where(eq(expenseParticipants.expenseId, expenseId))
-        .orderBy(expenseParticipants.createdAt)
-      participantIds = rows.map((r) => r.memberId)
-    }
-    return expenseJson(expense!, participantIds!)
+    await tx
+      .delete(expenseParticipants)
+      .where(eq(expenseParticipants.expenseId, expenseId))
+    await tx
+      .insert(expenseParticipants)
+      .values(rows.map((row) => ({ expenseId, ...row })))
+    return expenseJson(expense!, rows)
   })
   res.json(updated)
 })

@@ -10,10 +10,44 @@ export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
 }
 
-function shareOf(expense: TripJson['expenses'][number], personId: string): number {
+type ExpenseJson = TripJson['expenses'][number]
+
+export function shareOf(expense: ExpenseJson, personId: string): number {
   if (!expense.participants.includes(personId)) return 0
   if (expense.participants.length === 0) return 0
+  if (expense.splitMode === 'exact') return expense.splits?.[personId] ?? 0
+  if (expense.splitMode === 'shares') {
+    return (sharesSplitCents(expense)[personId] ?? 0) / 100
+  }
   return expense.amount / expense.participants.length
+}
+
+/** Largest-remainder weighted split over (fraction desc, member id) order. */
+function sharesSplitCents(expense: ExpenseJson): Record<string, number> {
+  const totalCents = Math.round(round2(expense.amount) * 100)
+  const ids = [...expense.participants].sort()
+  const weights = ids.map((id) => expense.splits?.[id] ?? 0)
+  const totalWeight = weights.reduce((s, w) => s + w, 0)
+  const out: Record<string, number> = {}
+  if (totalWeight <= 0) {
+    for (const id of ids) out[id] = 0
+    return out
+  }
+  const raw = ids.map((_, i) => (totalCents * weights[i]!) / totalWeight)
+  let remainder = totalCents
+  for (const [i, id] of ids.entries()) {
+    out[id] = Math.floor(raw[i]!)
+    remainder -= out[id]!
+  }
+  const byRemainder = ids
+    .map((id, i) => ({ id, frac: raw[i]! - Math.floor(raw[i]!) }))
+    .sort((a, b) => b.frac - a.frac || (a.id < b.id ? -1 : 1))
+  for (const { id } of byRemainder) {
+    if (remainder <= 0) break
+    out[id]! += 1
+    remainder -= 1
+  }
+  return out
 }
 
 export function computeBalances(data: TripJson): Record<string, number> {
@@ -28,6 +62,10 @@ export function computeBalances(data: TripJson): Record<string, number> {
   for (const c of data.charges) {
     if (bal[c.from] !== undefined) bal[c.from]! -= c.amount
     if (bal[c.to] !== undefined) bal[c.to]! += c.amount
+  }
+  for (const s of data.settlements) {
+    if (bal[s.from] !== undefined) bal[s.from]! += s.amount
+    if (bal[s.to] !== undefined) bal[s.to]! -= s.amount
   }
   return bal
 }

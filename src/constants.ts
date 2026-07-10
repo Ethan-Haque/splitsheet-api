@@ -26,6 +26,14 @@ export const COVER_GRADIENTS = [
 ] as const
 
 export const TRIP_STATUSES = ['active', 'upcoming', 'settled'] as const
+
+/**
+ * How an expense divides between its participants: equally, by integer share
+ * weights, or by exact per-person amounts. Percent splits are a frontend
+ * affordance compiled to `shares` (percent × 100).
+ */
+export const SPLIT_MODES = ['equal', 'shares', 'exact'] as const
+export type SplitMode = (typeof SPLIT_MODES)[number]
 export type TripStatus = (typeof TRIP_STATUSES)[number]
 
 export const MEMBER_ROLES = ['owner', 'member'] as const
