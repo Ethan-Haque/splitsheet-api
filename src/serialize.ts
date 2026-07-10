@@ -1,7 +1,14 @@
 import { asc, desc, eq, inArray } from 'drizzle-orm'
 import { COVER_GRADIENTS, centsToDollars, currencySymbol } from './constants.js'
 import { db, type Db, type Tx } from './db/index.js'
-import { charges, expenseParticipants, expenses, tripMembers, trips } from './db/schema.js'
+import {
+  charges,
+  expenseParticipants,
+  expenses,
+  settlements,
+  tripMembers,
+  trips,
+} from './db/schema.js'
 
 /**
  * JSON shapes mirroring the frontend types in `lib/expense-data.ts` /
@@ -36,6 +43,16 @@ export type ChargeJson = {
   amount: number
 }
 
+/** A recorded payment: `from` paid `to` to settle up. */
+export type SettlementJson = {
+  id: string
+  from: string
+  to: string
+  date: string
+  note: string
+  amount: number
+}
+
 export type TripJson = {
   id: string
   name: string
@@ -49,6 +66,7 @@ export type TripJson = {
   people: PersonJson[]
   expenses: ExpenseJson[]
   charges: ChargeJson[]
+  settlements: SettlementJson[]
 }
 
 export function expenseJson(
@@ -72,6 +90,17 @@ export function chargeJson(row: typeof charges.$inferSelect): ChargeJson {
     from: row.fromMember,
     to: row.toMember,
     description: row.description,
+    amount: centsToDollars(row.amountCents),
+  }
+}
+
+export function settlementJson(row: typeof settlements.$inferSelect): SettlementJson {
+  return {
+    id: row.id,
+    from: row.fromMember,
+    to: row.toMember,
+    date: row.date,
+    note: row.note,
     amount: centsToDollars(row.amountCents),
   }
 }
@@ -105,6 +134,11 @@ export async function loadTripsJson(
     .from(charges)
     .where(inArray(charges.tripId, tripIds))
     .orderBy(asc(charges.createdAt))
+  const settlementRows = await dbx
+    .select()
+    .from(settlements)
+    .where(inArray(settlements.tripId, tripIds))
+    .orderBy(asc(settlements.date), asc(settlements.createdAt))
 
   const expenseIds = expenseRows.map((e) => e.id)
   const participantRows =
@@ -146,6 +180,9 @@ export async function loadTripsJson(
       .filter((e) => e.tripId === trip.id)
       .map((e) => expenseJson(e, participantsByExpense.get(e.id) ?? [])),
     charges: chargeRows.filter((c) => c.tripId === trip.id).map(chargeJson),
+    settlements: settlementRows
+      .filter((s) => s.tripId === trip.id)
+      .map(settlementJson),
   }))
 }
 

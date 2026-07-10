@@ -2,7 +2,14 @@ import { and, eq, or } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db/index.js'
-import { charges, expenseParticipants, expenses, tripMembers, users } from '../db/schema.js'
+import {
+  charges,
+  expenseParticipants,
+  expenses,
+  settlements,
+  tripMembers,
+  users,
+} from '../db/schema.js'
 import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
 import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
 import { colorSchema, nameSchema } from '../validation.js'
@@ -115,7 +122,7 @@ membersRouter.delete('/:memberId', async (req, res) => {
     throw new ApiError(409, 'The trip owner cannot be removed')
   }
 
-  const [paid, participating, charged] = await Promise.all([
+  const [paid, participating, charged, settled] = await Promise.all([
     db.select({ id: expenses.id }).from(expenses).where(eq(expenses.paidBy, memberId)).limit(1),
     db
       .select({ id: expenseParticipants.expenseId })
@@ -127,11 +134,16 @@ membersRouter.delete('/:memberId', async (req, res) => {
       .from(charges)
       .where(or(eq(charges.fromMember, memberId), eq(charges.toMember, memberId)))
       .limit(1),
+    db
+      .select({ id: settlements.id })
+      .from(settlements)
+      .where(or(eq(settlements.fromMember, memberId), eq(settlements.toMember, memberId)))
+      .limit(1),
   ])
-  if (paid.length > 0 || participating.length > 0 || charged.length > 0) {
+  if (paid.length > 0 || participating.length > 0 || charged.length > 0 || settled.length > 0) {
     throw new ApiError(
       409,
-      'This member is referenced by expenses or charges and cannot be removed',
+      'This member is referenced by expenses, charges, or settlements and cannot be removed',
     )
   }
 

@@ -181,6 +181,32 @@ export const charges = pgTable(
   ],
 )
 
+/** A recorded payment: `fromMember` paid `toMember` to settle up. */
+export const settlements = pgTable(
+  'settlements',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    fromMember: uuid('from_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    toMember: uuid('to_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'restrict' }),
+    date: date('date', { mode: 'string' }).notNull(),
+    note: text('note').notNull().default(''),
+    amountCents: integer('amount_cents').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index('settlements_trip_id_idx').on(t.tripId),
+    check('settlements_amount_positive', sql`${t.amountCents} > 0`),
+    check('settlements_from_to_distinct', sql`${t.fromMember} <> ${t.toMember}`),
+  ],
+)
+
 export const tripInvites = pgTable(
   'trip_invites',
   {

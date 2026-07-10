@@ -7,6 +7,7 @@ import { db } from '../db/index.js'
 import {
   charges,
   expenses,
+  settlements,
   tripInvites,
   tripMembers,
   trips,
@@ -22,6 +23,7 @@ import { loadTripJson, loadUserTripsJson } from '../serialize.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { chargesRouter } from './charges.js'
 import { expensesRouter } from './expenses.js'
+import { settlementsRouter } from './settlements.js'
 import { friendIdsOf } from './friends.js'
 import { membersRouter, nextColor } from './members.js'
 
@@ -188,6 +190,7 @@ tripRouter.delete('/', async (req, res) => {
   await db.transaction(async (tx) => {
     const tripId = member.tripId
     await tx.delete(charges).where(eq(charges.tripId, tripId))
+    await tx.delete(settlements).where(eq(settlements.tripId, tripId))
     await tx.delete(expenses).where(eq(expenses.tripId, tripId)) // cascades participants
     await tx.delete(tripInvites).where(eq(tripInvites.tripId, tripId))
     await tx.delete(tripMembers).where(eq(tripMembers.tripId, tripId))
@@ -244,3 +247,4 @@ tripRouter.post('/invites', async (req, res) => {
 tripRouter.use('/members', membersRouter)
 tripRouter.use('/expenses', expensesRouter)
 tripRouter.use('/charges', chargesRouter)
+tripRouter.use('/settlements', settlementsRouter)

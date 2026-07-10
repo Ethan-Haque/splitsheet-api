@@ -30,6 +30,7 @@ describe('trips', () => {
       [
         'id', 'name', 'location', 'startDate', 'endDate',
         'cover', 'status', 'currency', 'currencyCode', 'people', 'expenses', 'charges',
+        'settlements',
       ].sort(),
     )
     expect(trip).toMatchObject({
