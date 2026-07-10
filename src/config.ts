@@ -8,6 +8,17 @@ function required(name: string, value: string | undefined): string {
 const nodeEnv = process.env.NODE_ENV ?? 'development'
 const isTest = nodeEnv === 'test' || process.env.VITEST !== undefined
 
+const SAME_SITE_VALUES = ['lax', 'strict', 'none'] as const
+type SameSite = (typeof SAME_SITE_VALUES)[number]
+
+function cookieSameSite(value: string | undefined): SameSite {
+  if (value === undefined) return 'lax'
+  if (!(SAME_SITE_VALUES as readonly string[]).includes(value)) {
+    throw new Error(`COOKIE_SAMESITE must be one of ${SAME_SITE_VALUES.join(', ')}, got "${value}"`)
+  }
+  return value as SameSite
+}
+
 export const config = {
   nodeEnv,
   isProduction: nodeEnv === 'production',
@@ -17,4 +28,5 @@ export const config = {
     ? required('DATABASE_URL_TEST', process.env.DATABASE_URL_TEST)
     : required('DATABASE_URL', process.env.DATABASE_URL),
   cookieDomain: process.env.COOKIE_DOMAIN,
+  cookieSameSite: cookieSameSite(process.env.COOKIE_SAMESITE),
 } as const

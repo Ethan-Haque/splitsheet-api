@@ -67,7 +67,7 @@ export async function destroySession(token: string): Promise<void> {
 function cookieOptions(): CookieOptions {
   return {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: config.cookieSameSite,
     secure: config.isProduction,
     path: '/',
     ...(config.cookieDomain ? { domain: config.cookieDomain } : {}),
