@@ -40,7 +40,13 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   EUR: '€',
   GBP: '£',
   JPY: '¥',
+  INR: '₹',
+  KRW: '₩',
+  BRL: 'R$',
 }
+
+/** Codes a trip may use; mirrored in the frontend's `CURRENCIES` list. */
+export const CURRENCY_CODES = Object.keys(CURRENCY_SYMBOLS)
 
 export function currencySymbol(code: string): string {
   return CURRENCY_SYMBOLS[code] ?? '$'

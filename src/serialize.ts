@@ -45,6 +45,7 @@ export type TripJson = {
   cover: string
   status: string
   currency: string
+  currencyCode: string
   people: PersonJson[]
   expenses: ExpenseJson[]
   charges: ChargeJson[]
@@ -131,6 +132,7 @@ export async function loadTripsJson(
     cover: COVER_GRADIENTS[trip.coverIndex] ?? COVER_GRADIENTS[0],
     status: trip.status,
     currency: currencySymbol(trip.currencyCode),
+    currencyCode: trip.currencyCode,
     people: memberRows
       .filter((m) => m.tripId === trip.id)
       .map((m) => ({

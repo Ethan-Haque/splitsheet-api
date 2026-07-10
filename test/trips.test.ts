@@ -29,7 +29,7 @@ describe('trips', () => {
     expect(Object.keys(trip).sort()).toEqual(
       [
         'id', 'name', 'location', 'startDate', 'endDate',
-        'cover', 'status', 'currency', 'people', 'expenses', 'charges',
+        'cover', 'status', 'currency', 'currencyCode', 'people', 'expenses', 'charges',
       ].sort(),
     )
     expect(trip).toMatchObject({
@@ -121,6 +121,7 @@ describe('trips', () => {
       cover: COVER_GRADIENTS[4],
       startDate: '2026-08-01',
       endDate: '2026-08-09',
+      currencyCode: 'JPY',
     })
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({
@@ -130,7 +131,14 @@ describe('trips', () => {
       cover: COVER_GRADIENTS[4],
       startDate: '2026-08-01',
       endDate: '2026-08-09',
+      currency: '¥',
+      currencyCode: 'JPY',
     })
+
+    const bad = await user.agent
+      .patch(`/api/trips/${trip.id}`)
+      .send({ currencyCode: 'ZZZ' })
+    expect(bad.status).toBe(400)
   })
 
   it('deletes a trip with all its expenses and charges', async () => {

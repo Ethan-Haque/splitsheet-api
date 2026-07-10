@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { and, count, eq, inArray, isNull } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
-import { COVER_GRADIENTS, TRIP_STATUSES } from '../constants.js'
+import { COVER_GRADIENTS, CURRENCY_CODES, TRIP_STATUSES } from '../constants.js'
 import { db } from '../db/index.js'
 import {
   charges,
@@ -27,6 +27,11 @@ import { membersRouter, nextColor } from './members.js'
 
 const tripNameSchema = z.string().trim().min(1, 'Name is required').max(200)
 
+const currencyCodeSchema = z
+  .string()
+  .regex(/^[A-Z]{3}$/, 'Use an ISO 4217 code like USD')
+  .refine((code) => CURRENCY_CODES.includes(code), 'Unsupported currency')
+
 const createTripSchema = z.object({
   name: tripNameSchema,
   location: z.string().trim().max(200).optional(),
@@ -34,10 +39,7 @@ const createTripSchema = z.object({
   endDate: dateSchema.optional(),
   status: z.enum(TRIP_STATUSES).optional(),
   cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }).optional(),
-  currencyCode: z
-    .string()
-    .regex(/^[A-Z]{3}$/, 'Use an ISO 4217 code like USD')
-    .optional(),
+  currencyCode: currencyCodeSchema.optional(),
   ghostMembers: z
     .array(z.object({ name: nameSchema, color: colorSchema.optional() }))
     .max(49)
@@ -54,6 +56,7 @@ const patchTripSchema = z
     endDate: dateSchema,
     status: z.enum(TRIP_STATUSES),
     cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }),
+    currencyCode: currencyCodeSchema,
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, {
@@ -164,6 +167,9 @@ tripRouter.patch('/', async (req, res) => {
       ...(body.startDate !== undefined ? { startDate: body.startDate } : {}),
       ...(body.endDate !== undefined ? { endDate: body.endDate } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
+      ...(body.currencyCode !== undefined
+        ? { currencyCode: body.currencyCode }
+        : {}),
       ...(body.cover !== undefined
         ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) }
         : {}),
