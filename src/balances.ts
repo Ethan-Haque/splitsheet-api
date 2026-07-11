@@ -1,8 +1,9 @@
 /**
- * The frontend's balance math (lib/expense-data.ts), vendored so tests can
- * prove API responses survive `computeBalances` + BALANCE_EPSILON unchanged.
+ * The frontend's balance math (lib/expense-data.ts), vendored byte-for-byte so
+ * server-computed balances (trip summaries) match what the trip screen shows —
+ * including its float equal-split division. Keep in sync with the frontend.
  */
-import type { TripJson } from '../src/serialize.js'
+import type { TripJson } from './serialize.js'
 
 export const BALANCE_EPSILON = 0.005
 

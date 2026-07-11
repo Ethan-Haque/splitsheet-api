@@ -4,7 +4,7 @@ import {
   computeBalances,
   round2,
   shareOf,
-} from './frontend-math.js'
+} from '../src/balances.js'
 import { createTripWithGhosts, registerUser, validExpense } from './helpers.js'
 import type { TripJson } from '../src/serialize.js'
 
