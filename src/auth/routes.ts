@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { db } from '../db/index.js'
 import { users } from '../db/schema.js'
 import { ApiError, isUniqueViolation } from '../errors.js'
+import { loginLimiter, registerLimiter } from '../middleware/rate-limit.js'
 import { requireUser, currentUser } from './middleware.js'
 import { hashPassword, verifyPassword } from './passwords.js'
 import {
@@ -25,7 +26,7 @@ const registerSchema = credentialsSchema.extend({
 
 export const authRouter: Router = Router()
 
-authRouter.post('/register', async (req, res) => {
+authRouter.post('/register', registerLimiter, async (req, res) => {
   const body = registerSchema.parse(req.body)
   const passwordHash = await hashPassword(body.password)
 
@@ -47,7 +48,7 @@ authRouter.post('/register', async (req, res) => {
   res.status(201).json(user)
 })
 
-authRouter.post('/login', async (req, res) => {
+authRouter.post('/login', loginLimiter, async (req, res) => {
   const body = credentialsSchema.parse(req.body)
   const [user] = await db.select().from(users).where(eq(users.email, body.email))
 

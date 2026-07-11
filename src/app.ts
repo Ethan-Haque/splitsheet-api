@@ -3,6 +3,7 @@ import cors from 'cors'
 import express from 'express'
 import { config } from './config.js'
 import { errorHandler } from './errors.js'
+import { httpLogger } from './middleware/logging.js'
 import { requireUser } from './auth/middleware.js'
 import { authRouter } from './auth/routes.js'
 import { friendsRouter } from './routes/friends.js'
@@ -16,6 +17,9 @@ export function buildApp(): express.Express {
   app.disable('x-powered-by')
   // Secure cookies must survive a TLS-terminating proxy in production.
   app.set('trust proxy', 1)
+
+  // First so every request is logged, CORS preflights and 4xx included.
+  app.use(httpLogger)
 
   // Exact origin + credentials: the session cookie crosses origins in dev
   // (frontend on :3000, API on :4000), which `origin: '*'` cannot support.
