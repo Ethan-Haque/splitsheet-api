@@ -1,5 +1,6 @@
 import { and, count, eq, isNull } from 'drizzle-orm'
 import { Router } from 'express'
+import { recordChange } from '../activity.js'
 import { db } from '../db/index.js'
 import { tripInvites, tripMembers, trips } from '../db/schema.js'
 import { notFound } from '../errors.js'
@@ -60,33 +61,41 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
     // link never steals the ghost row.
     if (existing) return loadTripJson(tx, invite.tripId)
 
-    let claimed = false
+    let memberColor: number | null = null
     if (invite.claimMemberId) {
       // Guarded update: only claims while the row is still a ghost, so a
       // concurrent accept cannot steal an already-claimed member. The ghost's
       // placeholder name (often an email) gives way to the account's name.
-      const updated = await tx
+      const [updated] = await tx
         .update(tripMembers)
         .set({ userId: user.id, name: user.displayName })
         .where(
           and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)),
         )
-        .returning({ id: tripMembers.id })
-      claimed = updated.length > 0
+        .returning({ id: tripMembers.id, color: tripMembers.color })
+      memberColor = updated?.color ?? null
     }
-    if (!claimed) {
+    if (memberColor === null) {
       const [{ value: memberCount }] = (await tx
         .select({ value: count() })
         .from(tripMembers)
         .where(eq(tripMembers.tripId, invite.tripId))) as [{ value: number }]
+      memberColor = nextColor(memberCount)
       await tx.insert(tripMembers).values({
         tripId: invite.tripId,
         userId: user.id,
         name: user.displayName,
-        color: nextColor(memberCount),
+        color: memberColor,
         role: 'member',
       })
     }
+    // The membership set changed (claim or insert), so other members' polls
+    // must pick it up. The idempotent early return above deliberately skips this.
+    await recordChange(tx, {
+      tripId: invite.tripId,
+      actor: { userId: user.id, name: user.displayName, color: memberColor },
+      type: 'member.joined',
+    })
     return loadTripJson(tx, invite.tripId)
   })
   res.json(trip)

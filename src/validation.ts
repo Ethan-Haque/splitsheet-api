@@ -47,6 +47,18 @@ export async function tripMemberIds(dbx: Db | Tx, tripId: string): Promise<Set<s
   return new Set(rows.map((r) => r.id))
 }
 
+/** Member names by id, for denormalizing counterparties into activity entries. */
+export async function tripMemberNames(
+  dbx: Db | Tx,
+  tripId: string,
+): Promise<Map<string, string>> {
+  const rows = await dbx
+    .select({ id: tripMembers.id, name: tripMembers.name })
+    .from(tripMembers)
+    .where(eq(tripMembers.tripId, tripId))
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
 /** Throws a field-level 400 if `memberId` is not a member of the trip. */
 export function assertMember(
   members: Set<string>,

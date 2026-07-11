@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { and, count, eq, inArray, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
+import { activityItemJson } from '../activity.js'
 import { COVER_GRADIENTS, CURRENCY_CODES, TRIP_STATUSES } from '../constants.js'
 import { db } from '../db/index.js'
 import {
+  activityLog,
   charges,
   expenses,
   settlements,
@@ -19,8 +21,13 @@ import {
   currentUser,
   withTripMember,
 } from '../auth/middleware.js'
-import { loadTripJson, loadUserTripsJson } from '../serialize.js'
+import {
+  loadTripJson,
+  loadTripSummariesJson,
+  loadUserTripsJson,
+} from '../serialize.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
+import { parseLimit } from './activity.js'
 import { chargesRouter } from './charges.js'
 import { expensesRouter } from './expenses.js'
 import { settlementsRouter } from './settlements.js'
@@ -67,8 +74,14 @@ const patchTripSchema = z
 
 export const tripsRouter: Router = Router()
 
+/** ?view=summary returns slim dashboard rows instead of full hydration. */
 tripsRouter.get('/', async (req, res) => {
-  res.json(await loadUserTripsJson(currentUser(req).id))
+  const userId = currentUser(req).id
+  if (req.query.view === 'summary') {
+    res.json(await loadTripSummariesJson(userId))
+    return
+  }
+  res.json(await loadUserTripsJson(userId))
 })
 
 tripsRouter.post('/', async (req, res) => {
@@ -157,6 +170,53 @@ tripsRouter.post('/', async (req, res) => {
 /** Everything under /:tripId requires membership (404 for non-members). */
 const tripRouter: Router = Router({ mergeParams: true })
 tripsRouter.use('/:tripId', withTripMember, tripRouter)
+
+/**
+ * Single trip, fully hydrated. Pass ?since=<updatedAt from a previous
+ * response> to poll: an unmodified trip returns `{ unchanged: true }` instead
+ * of the full payload.
+ */
+tripRouter.get('/', async (req, res) => {
+  const tripId = currentTripMember(req).tripId
+  const since =
+    typeof req.query.since === 'string' ? new Date(req.query.since) : null
+  if (since && !Number.isNaN(since.getTime())) {
+    const [row] = await db
+      .select({ updatedAt: trips.updatedAt })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+    if (row && row.updatedAt.getTime() <= since.getTime()) {
+      res.json({ unchanged: true, updatedAt: row.updatedAt.toISOString() })
+      return
+    }
+  }
+  res.json(await loadTripJson(db, tripId))
+})
+
+/** This trip's activity feed, newest first. */
+tripRouter.get('/activity', async (req, res) => {
+  const tripId = currentTripMember(req).tripId
+  const limit = parseLimit(req.query.limit, 50, 200)
+  const rows = await db
+    .select({
+      id: activityLog.id,
+      tripId: activityLog.tripId,
+      actorUserId: activityLog.actorUserId,
+      actorName: activityLog.actorName,
+      actorColor: activityLog.actorColor,
+      type: activityLog.type,
+      refId: activityLog.refId,
+      payload: activityLog.payload,
+      createdAt: activityLog.createdAt,
+      tripName: trips.name,
+    })
+    .from(activityLog)
+    .innerJoin(trips, eq(trips.id, activityLog.tripId))
+    .where(eq(activityLog.tripId, tripId))
+    .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
+    .limit(limit)
+  res.json({ items: rows.map(activityItemJson) })
+})
 
 tripRouter.patch('/', async (req, res) => {
   const tripId = currentTripMember(req).tripId

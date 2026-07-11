@@ -1,4 +1,5 @@
 import { asc, desc, eq, inArray } from 'drizzle-orm'
+import { computeBalances, round2 } from './balances.js'
 import { COVER_GRADIENTS, centsToDollars, currencySymbol } from './constants.js'
 import { db, type Db, type Tx } from './db/index.js'
 import {
@@ -73,10 +74,30 @@ export type TripJson = {
   status: string
   currency: string
   currencyCode: string
+  /** ISO timestamp, bumped by any mutation to the trip or its children;
+      clients echo it back as ?since= to poll cheaply. */
+  updatedAt: string
   people: PersonJson[]
   expenses: ExpenseJson[]
   charges: ChargeJson[]
   settlements: SettlementJson[]
+}
+
+/** Dashboard shape: trip metadata plus the caller's precomputed stats —
+    no expense/charge/settlement payload. */
+export type TripSummaryJson = Omit<
+  TripJson,
+  'expenses' | 'charges' | 'settlements'
+> & {
+  /** Sum of all expenses, in dollars. */
+  total: number
+  /** Number of expenses. */
+  entries: number
+  /** The caller's member row id (null should not happen for a member). */
+  myMemberId: string | null
+  /** The caller's net balance (positive = they are owed), matching the
+      frontend's computeBalances to the cent. */
+  myBalance: number
 }
 
 export function expenseJson(
@@ -187,6 +208,7 @@ export async function loadTripsJson(
     status: trip.status,
     currency: currencySymbol(trip.currencyCode),
     currencyCode: trip.currencyCode,
+    updatedAt: trip.updatedAt.toISOString(),
     people: memberRows
       .filter((m) => m.tripId === trip.id)
       .map((m) => ({
@@ -222,4 +244,27 @@ export async function loadUserTripsJson(userId: string): Promise<TripJson[]> {
     db,
     memberships.map((m) => m.tripId),
   )
+}
+
+/**
+ * Slim dashboard summaries for all the user's trips. Hydrates fully
+ * server-side and runs the vendored frontend balance math, so `myBalance`
+ * matches the trip screen to the cent while the payload stays small.
+ */
+export async function loadTripSummariesJson(
+  userId: string,
+): Promise<TripSummaryJson[]> {
+  const tripsJson = await loadUserTripsJson(userId)
+  return tripsJson.map((trip) => {
+    const { expenses: tripExpenses, charges: _c, settlements: _s, ...meta } = trip
+    const me = trip.people.find((p) => p.userId === userId) ?? null
+    const balances = me ? computeBalances(trip) : null
+    return {
+      ...meta,
+      total: round2(tripExpenses.reduce((sum, e) => sum + e.amount, 0)),
+      entries: tripExpenses.length,
+      myMemberId: me?.id ?? null,
+      myBalance: me && balances ? round2(balances[me.id] ?? 0) : 0,
+    }
+  })
 }

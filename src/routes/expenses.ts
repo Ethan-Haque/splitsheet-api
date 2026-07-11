@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { CATEGORIES, SPLIT_MODES, type SplitMode } from '../constants.js'
+import { actorOf, recordChange } from '../activity.js'
 import { db, type Tx } from '../db/index.js'
 import { expenseParticipants, expenses } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
@@ -142,11 +143,23 @@ async function insertExpense(
 export const expensesRouter: Router = Router({ mergeParams: true })
 
 expensesRouter.post('/', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const body = expenseBodySchema.parse(req.body)
   const created = await db.transaction(async (tx) => {
     const members = await tripMemberIds(tx, tripId)
-    return insertExpense(tx, tripId, members, body)
+    const expense = await insertExpense(tx, tripId, members, body)
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(member),
+      type: 'expense.added',
+      refId: expense.id,
+      payload: {
+        description: expense.description,
+        amountCents: amountToCents(expense.amount, 'amount'),
+      },
+    })
+    return expense
   })
   res.status(201).json(created)
 })
@@ -158,13 +171,27 @@ expensesRouter.post('/bulk', async (req, res) => {
     .min(1, 'At least one expense is required')
     .max(500)
     .parse(req.body)
-  const tripId = currentTripMember(req).tripId
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const created = await db.transaction(async (tx) => {
     const members = await tripMemberIds(tx, tripId)
     const results: ExpenseJson[] = []
     for (const [i, body] of bodies.entries()) {
       results.push(await insertExpense(tx, tripId, members, body, `${i}.`))
     }
+    // One feed entry for the whole import, not one per row.
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(member),
+      type: 'expenses.imported',
+      payload: {
+        count: results.length,
+        amountCents: results.reduce(
+          (sum, e) => sum + amountToCents(e.amount, 'amount'),
+          0,
+        ),
+      },
+    })
     return results
   })
   res.status(201).json(created)
@@ -176,7 +203,8 @@ const expensePatchSchema = expenseBodySchema.partial().refine(
 )
 
 expensesRouter.patch('/:expenseId', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const expenseId = uuidOr404(req.params.expenseId)
   const body = expensePatchSchema.parse(req.body)
 
@@ -253,18 +281,42 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
     await tx
       .insert(expenseParticipants)
       .values(rows.map((row) => ({ expenseId, ...row })))
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(member),
+      type: 'expense.updated',
+      refId: expenseId,
+      payload: {
+        description: expense!.description,
+        amountCents: expense!.amountCents,
+      },
+    })
     return expenseJson(expense!, rows)
   })
   res.json(updated)
 })
 
 expensesRouter.delete('/:expenseId', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const expenseId = uuidOr404(req.params.expenseId)
-  const deleted = await db
-    .delete(expenses)
-    .where(and(eq(expenses.id, expenseId), eq(expenses.tripId, tripId)))
-    .returning({ id: expenses.id })
-  if (deleted.length === 0) throw notFound()
+  await db.transaction(async (tx) => {
+    // Full returning: the feed entry keeps the deleted row's description.
+    const [deleted] = await tx
+      .delete(expenses)
+      .where(and(eq(expenses.id, expenseId), eq(expenses.tripId, tripId)))
+      .returning()
+    if (!deleted) throw notFound()
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(member),
+      type: 'expense.deleted',
+      refId: deleted.id,
+      payload: {
+        description: deleted.description,
+        amountCents: deleted.amountCents,
+      },
+    })
+  })
   res.status(204).end()
 })

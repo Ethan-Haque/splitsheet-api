@@ -10,6 +10,7 @@ import {
   tripMembers,
   users,
 } from '../db/schema.js'
+import { actorOf, recordChange } from '../activity.js'
 import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
 import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
 import { colorSchema, nameSchema } from '../validation.js'
@@ -92,6 +93,13 @@ membersRouter.post('/', async (req, res) => {
           role: 'member',
         })
         .returning()
+      await recordChange(tx, {
+        tripId,
+        actor: actorOf(member),
+        type: 'member.added',
+        refId: inserted!.id,
+        payload: { targetName: inserted!.name },
+      })
       return inserted!
     })
   } catch (err) {
@@ -110,7 +118,8 @@ membersRouter.post('/', async (req, res) => {
 })
 
 membersRouter.delete('/:memberId', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+  const caller = currentTripMember(req)
+  const tripId = caller.tripId
   const memberId = uuidOr404(req.params.memberId)
 
   const [member] = await db
@@ -147,6 +156,15 @@ membersRouter.delete('/:memberId', async (req, res) => {
     )
   }
 
-  await db.delete(tripMembers).where(eq(tripMembers.id, memberId))
+  await db.transaction(async (tx) => {
+    await tx.delete(tripMembers).where(eq(tripMembers.id, memberId))
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(caller),
+      type: 'member.removed',
+      refId: memberId,
+      payload: { targetName: member.name },
+    })
+  })
   res.status(204).end()
 })

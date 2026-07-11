@@ -4,6 +4,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -214,6 +215,34 @@ export const settlements = pgTable(
     check('settlements_amount_positive', sql`${t.amountCents} > 0`),
     check('settlements_from_to_distinct', sql`${t.fromMember} <> ${t.toMember}`),
   ],
+)
+
+/**
+ * Append-only feed of trip mutations. Actor and payload are denormalized
+ * (names, cents) so entries still render after the referenced expense or
+ * member is deleted. `type` is app-validated text, not a pg enum, so new
+ * activity kinds don't need an ALTER TYPE migration.
+ */
+export const activityLog = pgTable(
+  'activity_log',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    // Null for ghost-member actors and deleted accounts.
+    actorUserId: uuid('actor_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    actorName: text('actor_name').notNull(),
+    actorColor: smallint('actor_color'),
+    type: text('type').notNull(),
+    // Loose pointer to the mutated row; no FK so deletes keep their entry.
+    refId: uuid('ref_id'),
+    payload: jsonb('payload').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('activity_log_trip_created_idx').on(t.tripId, t.createdAt)],
 )
 
 export const tripInvites = pgTable(

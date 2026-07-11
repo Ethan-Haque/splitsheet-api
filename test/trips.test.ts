@@ -25,12 +25,12 @@ describe('trips', () => {
     expect(res.status).toBe(200)
     const trip = res.body[0] as TripJson
 
-    // Exact key set — nothing extra leaks (timestamps, indexes, codes).
+    // Exact key set — nothing extra leaks (internal timestamps, indexes).
     expect(Object.keys(trip).sort()).toEqual(
       [
         'id', 'name', 'location', 'startDate', 'endDate',
-        'cover', 'status', 'currency', 'currencyCode', 'people', 'expenses', 'charges',
-        'settlements',
+        'cover', 'status', 'currency', 'currencyCode', 'updatedAt', 'people',
+        'expenses', 'charges', 'settlements',
       ].sort(),
     )
     expect(trip).toMatchObject({

@@ -6,6 +6,7 @@ import { errorHandler } from './errors.js'
 import { httpLogger } from './middleware/logging.js'
 import { requireUser } from './auth/middleware.js'
 import { authRouter } from './auth/routes.js'
+import { activityRouter } from './routes/activity.js'
 import { friendsRouter } from './routes/friends.js'
 import { healthRouter } from './routes/health.js'
 import { invitesRouter } from './routes/invites.js'
@@ -34,6 +35,7 @@ export function buildApp(): express.Express {
   // link can show the trip name before the recipient signs in.
   app.use('/api/invites', invitesRouter)
   app.use('/api/friends', requireUser, friendsRouter)
+  app.use('/api/activity', requireUser, activityRouter)
 
   app.use(errorHandler)
   return app
