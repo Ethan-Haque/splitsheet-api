@@ -1,0 +1,72 @@
+import type { Request, Response } from 'express'
+import { and, eq, isNotNull } from 'drizzle-orm'
+import { db } from '../db/index.js'
+import { tripMembers } from '../db/schema.js'
+import type { ServerEvent } from './events.js'
+
+/**
+ * In-memory registry of open SSE connections. Presence and fan-out state is
+ * ephemeral and process-local: this assumes a single backend instance (which
+ * is how the app deploys today). Running multiple instances would need a
+ * shared fan-out layer (Postgres LISTEN/NOTIFY or Redis pub/sub) instead.
+ */
+
+export type Connection = {
+  clientId: string
+  userId: string
+  res: Response
+}
+
+const connectionsByUser = new Map<string, Set<Connection>>()
+
+export function addConnection(conn: Connection): void {
+  let set = connectionsByUser.get(conn.userId)
+  if (!set) {
+    set = new Set()
+    connectionsByUser.set(conn.userId, set)
+  }
+  set.add(conn)
+}
+
+export function removeConnection(conn: Connection): void {
+  const set = connectionsByUser.get(conn.userId)
+  if (!set) return
+  set.delete(conn)
+  if (set.size === 0) connectionsByUser.delete(conn.userId)
+}
+
+export function writeEvent(res: Response, event: ServerEvent): void {
+  res.write(`data: ${JSON.stringify(event)}\n\n`)
+}
+
+export function sendToUser(userId: string, event: ServerEvent): void {
+  const set = connectionsByUser.get(userId)
+  if (!set) return
+  for (const conn of set) writeEvent(conn.res, event)
+}
+
+/**
+ * Sends an event to every account-linked member of a trip. Membership is
+ * queried live (one indexed select) so removals take effect immediately and
+ * nothing needs cache invalidation. Never rejects: mutations must not fail
+ * because a broadcast did.
+ */
+export async function publishToTrip(tripId: string, event: ServerEvent): Promise<void> {
+  try {
+    const members = await db
+      .select({ userId: tripMembers.userId })
+      .from(tripMembers)
+      .where(and(eq(tripMembers.tripId, tripId), isNotNull(tripMembers.userId)))
+    for (const member of members) {
+      if (member.userId) sendToUser(member.userId, event)
+    }
+  } catch (err) {
+    console.error('Failed to publish realtime event', err)
+  }
+}
+
+/** The requesting client's self-assigned id, echoed on events it causes. */
+export function origin(req: Request): string | null {
+  const id = req.get('x-client-id')
+  return id && id.length <= 100 ? id : null
+}

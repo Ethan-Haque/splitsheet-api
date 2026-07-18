@@ -7,6 +7,7 @@ import { expenseParticipants, expenses } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
 import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
 import { expenseJson, type ExpenseJson, type ParticipantRow } from '../serialize.js'
+import { origin, publishToTrip } from '../realtime/registry.js'
 import {
   amountSchema,
   amountToCents,
@@ -148,6 +149,12 @@ expensesRouter.post('/', async (req, res) => {
     const members = await tripMemberIds(tx, tripId)
     return insertExpense(tx, tripId, members, body)
   })
+  void publishToTrip(tripId, {
+    type: 'expense:upsert',
+    tripId,
+    origin: origin(req),
+    expenses: [created],
+  })
   res.status(201).json(created)
 })
 
@@ -166,6 +173,12 @@ expensesRouter.post('/bulk', async (req, res) => {
       results.push(await insertExpense(tx, tripId, members, body, `${i}.`))
     }
     return results
+  })
+  void publishToTrip(tripId, {
+    type: 'expense:upsert',
+    tripId,
+    origin: origin(req),
+    expenses: created,
   })
   res.status(201).json(created)
 })
@@ -255,6 +268,12 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       .values(rows.map((row) => ({ expenseId, ...row })))
     return expenseJson(expense!, rows)
   })
+  void publishToTrip(tripId, {
+    type: 'expense:upsert',
+    tripId,
+    origin: origin(req),
+    expenses: [updated],
+  })
   res.json(updated)
 })
 
@@ -266,5 +285,11 @@ expensesRouter.delete('/:expenseId', async (req, res) => {
     .where(and(eq(expenses.id, expenseId), eq(expenses.tripId, tripId)))
     .returning({ id: expenses.id })
   if (deleted.length === 0) throw notFound()
+  void publishToTrip(tripId, {
+    type: 'expense:delete',
+    tripId,
+    origin: origin(req),
+    expenseId,
+  })
   res.status(204).end()
 })

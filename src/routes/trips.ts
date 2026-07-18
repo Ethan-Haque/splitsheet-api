@@ -20,6 +20,8 @@ import {
   withTripMember,
 } from '../auth/middleware.js'
 import { loadTripJson, loadUserTripsJson } from '../serialize.js'
+import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
+import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { chargesRouter } from './charges.js'
 import { expensesRouter } from './expenses.js'
@@ -151,6 +153,15 @@ tripsRouter.post('/', async (req, res) => {
     }
     return loadTripJson(tx, trip!.id)
   })
+  // Linked friends added at creation learn about the trip via a snapshot.
+  for (const friend of linkedMembers) {
+    sendToUser(friend.id, {
+      type: 'trip:snapshot',
+      tripId: created.id,
+      origin: origin(req),
+      trip: created,
+    })
+  }
   res.status(201).json(created)
 })
 
@@ -177,7 +188,14 @@ tripRouter.patch('/', async (req, res) => {
         : {}),
     })
     .where(eq(trips.id, tripId))
-  res.json(await loadTripJson(db, tripId))
+  const updated = await loadTripJson(db, tripId)
+  void publishToTrip(tripId, {
+    type: 'trip:snapshot',
+    tripId,
+    origin: origin(req),
+    trip: updated,
+  })
+  res.json(updated)
 })
 
 tripRouter.delete('/', async (req, res) => {
@@ -185,6 +203,13 @@ tripRouter.delete('/', async (req, res) => {
   if (member.role !== 'owner') {
     throw new ApiError(403, 'Only the trip owner can delete a trip')
   }
+  // Recipients must be captured before the members are deleted.
+  const linkedUserIds = (
+    await db
+      .select({ userId: tripMembers.userId })
+      .from(tripMembers)
+      .where(eq(tripMembers.tripId, member.tripId))
+  ).flatMap((m) => (m.userId ? [m.userId] : []))
   // Ordered deletes: expenses/charges reference members with ON DELETE
   // RESTRICT, so children go before members, members before the trip.
   await db.transaction(async (tx) => {
@@ -196,6 +221,10 @@ tripRouter.delete('/', async (req, res) => {
     await tx.delete(tripMembers).where(eq(tripMembers.tripId, tripId))
     await tx.delete(trips).where(eq(trips.id, tripId))
   })
+  clearTripPresence(member.tripId)
+  for (const userId of linkedUserIds) {
+    sendToUser(userId, { type: 'trip:delete', tripId: member.tripId, origin: origin(req) })
+  }
   res.status(204).end()
 })
 
@@ -244,6 +273,7 @@ tripRouter.post('/invites', async (req, res) => {
   res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt })
 })
 
+tripRouter.use('/presence', presenceRouter)
 tripRouter.use('/members', membersRouter)
 tripRouter.use('/expenses', expensesRouter)
 tripRouter.use('/charges', chargesRouter)

@@ -9,6 +9,7 @@ import { friendsRouter } from './routes/friends.js'
 import { healthRouter } from './routes/health.js'
 import { invitesRouter } from './routes/invites.js'
 import { tripsRouter } from './routes/trips.js'
+import { eventsRouter } from './realtime/router.js'
 
 export function buildApp(): express.Express {
   const app = express()
@@ -25,6 +26,8 @@ export function buildApp(): express.Express {
 
   app.use('/api/health', healthRouter)
   app.use('/api/auth', authRouter)
+  // The SSE stream carrying realtime events for all the user's trips.
+  app.use('/api/events', requireUser, eventsRouter)
   app.use('/api/trips', requireUser, tripsRouter)
   // Invites carry their own auth: the preview route is public so an invite
   // link can show the trip name before the recipient signs in.

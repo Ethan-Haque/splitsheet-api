@@ -5,6 +5,7 @@ import { tripInvites, tripMembers, trips } from '../db/schema.js'
 import { notFound } from '../errors.js'
 import { currentUser, requireUser } from '../auth/middleware.js'
 import { loadTripJson } from '../serialize.js'
+import { origin, publishToTrip } from '../realtime/registry.js'
 import { nextColor } from './members.js'
 
 export const invitesRouter: Router = Router()
@@ -88,6 +89,14 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
       })
     }
     return loadTripJson(tx, invite.tripId)
+  })
+  // Existing members see the join (or ghost claim); the joiner's own client
+  // already gets the trip from this response and drops the echo.
+  void publishToTrip(invite.tripId, {
+    type: 'trip:snapshot',
+    tripId: invite.tripId,
+    origin: origin(req),
+    trip,
   })
   res.json(trip)
 })

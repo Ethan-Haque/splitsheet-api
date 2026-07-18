@@ -13,6 +13,9 @@ import {
 import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
 import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
 import { colorSchema, nameSchema } from '../validation.js'
+import { loadTripJson } from '../serialize.js'
+import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
+import { evictUserFromTrip } from '../realtime/presence.js'
 import { friendIdsOf } from './friends.js'
 
 const memberBodySchema = z
@@ -100,13 +103,34 @@ membersRouter.post('/', async (req, res) => {
     if (isUniqueViolation(err)) throw new ApiError(409, 'Already a member of this trip')
     throw err
   }
-  res.status(201).json({
+  const person = {
     id: created.id,
     name: created.name,
     color: created.color,
     userId: created.userId,
     role: created.role,
+  }
+  void publishToTrip(tripId, {
+    type: 'member:upsert',
+    tripId,
+    origin: origin(req),
+    person,
   })
+  if (created.userId) {
+    // The linked friend just gained a trip their client has never loaded;
+    // a full snapshot is how new membership is delivered.
+    void loadTripJson(db, tripId)
+      .then((trip) => {
+        sendToUser(created.userId!, {
+          type: 'trip:snapshot',
+          tripId,
+          origin: origin(req),
+          trip,
+        })
+      })
+      .catch((err) => console.error('Failed to send trip snapshot', err))
+  }
+  res.status(201).json(person)
 })
 
 membersRouter.delete('/:memberId', async (req, res) => {
@@ -148,5 +172,19 @@ membersRouter.delete('/:memberId', async (req, res) => {
   }
 
   await db.delete(tripMembers).where(eq(tripMembers.id, memberId))
+  const event = {
+    type: 'member:delete' as const,
+    tripId,
+    origin: origin(req),
+    memberId,
+    userId: member.userId,
+  }
+  // The removed user is no longer in the membership query, so tell them
+  // directly — their client drops the trip on seeing its own userId.
+  void publishToTrip(tripId, event)
+  if (member.userId) {
+    sendToUser(member.userId, event)
+    evictUserFromTrip(tripId, member.userId)
+  }
   res.status(204).end()
 })

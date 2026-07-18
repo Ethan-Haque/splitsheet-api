@@ -6,6 +6,7 @@ import { settlements } from '../db/schema.js'
 import { notFound } from '../errors.js'
 import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
 import { settlementJson } from '../serialize.js'
+import { origin, publishToTrip } from '../realtime/registry.js'
 import {
   amountSchema,
   amountToCents,
@@ -55,6 +56,12 @@ settlementsRouter.post('/', async (req, res) => {
       .returning()
     return settlementJson(settlement!)
   })
+  void publishToTrip(tripId, {
+    type: 'settlement:upsert',
+    tripId,
+    origin: origin(req),
+    settlement: created,
+  })
   res.status(201).json(created)
 })
 
@@ -66,5 +73,11 @@ settlementsRouter.delete('/:settlementId', async (req, res) => {
     .where(and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)))
     .returning({ id: settlements.id })
   if (deleted.length === 0) throw notFound()
+  void publishToTrip(tripId, {
+    type: 'settlement:delete',
+    tripId,
+    origin: origin(req),
+    settlementId,
+  })
   res.status(204).end()
 })
