@@ -1,6 +1,6 @@
 # Deploying the API on Coolify
 
-The API and the frontend (`trip-expense-splitter`) are deployed as two Coolify
+The API and the frontend (`splitsheet-web`) are deployed as two Coolify
 applications under **subdomains of the same parent domain** (e.g. `api.example.com`
 and `app.example.com`) so the `SameSite=Lax` session cookie works across them.
 
@@ -17,12 +17,12 @@ container exits non-zero and Coolify keeps the previous deployment running.
 3. **Build Pack**: Dockerfile (the `Dockerfile` at the repo root).
 4. **Environment variables** (runtime):
 
-   | Variable | Value |
-   | --- | --- |
-   | `DATABASE_URL` | internal Postgres URL from step 1 |
-   | `NODE_ENV` | `production` (enables the `Secure` cookie flag) |
-   | `CORS_ORIGIN` | `https://app.<your-domain>` (exact origin, no trailing slash) |
-   | `COOKIE_DOMAIN` | `.<your-domain>` |
+   | Variable        | Value                                                         |
+   | --------------- | ------------------------------------------------------------- |
+   | `DATABASE_URL`  | internal Postgres URL from step 1                             |
+   | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)               |
+   | `CORS_ORIGIN`   | `https://app.<your-domain>` (exact origin, no trailing slash) |
+   | `COOKIE_DOMAIN` | `.<your-domain>`                                              |
 
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).
