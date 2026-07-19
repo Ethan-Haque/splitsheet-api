@@ -13,7 +13,6 @@ import {
   amountToCents,
   assertMember,
   descriptionSchema,
-  tripMemberIds,
   tripMemberNames,
 } from '../validation.js'
 
@@ -122,9 +121,7 @@ chargesRouter.patch('/:chargeId', async (req, res) => {
         fromMember: from,
         toMember: to,
         ...(body.description !== undefined ? { description: body.description } : {}),
-        ...(body.amount !== undefined
-          ? { amountCents: amountToCents(body.amount, 'amount') }
-          : {}),
+        ...(body.amount !== undefined ? { amountCents: amountToCents(body.amount, 'amount') } : {}),
       })
       .where(eq(charges.id, chargeId))
       .returning()
@@ -141,6 +138,12 @@ chargesRouter.patch('/:chargeId', async (req, res) => {
       },
     })
     return chargeJson(row!)
+  })
+  void publishToTrip(tripId, {
+    type: 'charge:upsert',
+    tripId,
+    origin: origin(req),
+    charge: updated,
   })
   res.json(updated)
 })

@@ -125,9 +125,7 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
         toMember: to,
         ...(body.date !== undefined ? { date: body.date } : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
-        ...(body.amount !== undefined
-          ? { amountCents: amountToCents(body.amount, 'amount') }
-          : {}),
+        ...(body.amount !== undefined ? { amountCents: amountToCents(body.amount, 'amount') } : {}),
       })
       .where(eq(settlements.id, settlementId))
       .returning()
@@ -144,6 +142,12 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
       },
     })
     return settlementJson(row!)
+  })
+  void publishToTrip(tripId, {
+    type: 'settlement:upsert',
+    tripId,
+    origin: origin(req),
+    settlement: updated,
   })
   res.json(updated)
 })

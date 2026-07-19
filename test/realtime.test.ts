@@ -114,6 +114,26 @@ describe('GET /api/events', () => {
     expect(await bobSse.next((e) => e.type === 'settlement:upsert')).toMatchObject({
       settlement: settlement.body,
     })
+
+    // Edits broadcast the same upsert as creation, so a client that missed the
+    // REST response converges without polling.
+    const editedCharge = await alice.agent
+      .patch(`/api/trips/${trip.id}/charges/${charge.body.id}`)
+      .send({ description: 'Airport cab', amount: 18 })
+    expect(editedCharge.status).toBe(200)
+    expect(
+      await bobSse.next(
+        (e) => e.type === 'charge:upsert' && e.charge.description === 'Airport cab',
+      ),
+    ).toMatchObject({ charge: editedCharge.body })
+
+    const editedSettlement = await alice.agent
+      .patch(`/api/trips/${trip.id}/settlements/${settlement.body.id}`)
+      .send({ amount: 7.25 })
+    expect(editedSettlement.status).toBe(200)
+    expect(
+      await bobSse.next((e) => e.type === 'settlement:upsert' && e.settlement.amount === 7.25),
+    ).toMatchObject({ settlement: editedSettlement.body })
   })
 
   it('broadcasts a trip snapshot on trip PATCH and invite accept', async () => {
@@ -314,9 +334,7 @@ describe('GET /api/events', () => {
     const trip = await createTrip(alice)
     const bobSse = await connect(bob, 'bob-tab-1')
 
-    const added = await alice.agent
-      .post(`/api/trips/${trip.id}/members`)
-      .send({ userId: bob.id })
+    const added = await alice.agent.post(`/api/trips/${trip.id}/members`).send({ userId: bob.id })
     expect(added.status).toBe(201)
 
     const snapshot = await bobSse.next((e) => e.type === 'trip:snapshot')
