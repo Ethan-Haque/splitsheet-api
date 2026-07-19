@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import type { CookieOptions, Response } from 'express'
+import type { CookieOptions, Request, Response } from 'express'
 import { config } from '../config.js'
 import { db } from '../db/index.js'
 import { sessions, users } from '../db/schema.js'
@@ -22,9 +22,7 @@ export type SessionUser = {
   displayName: string
 }
 
-export async function createSession(
-  userId: string,
-): Promise<{ token: string; expiresAt: Date }> {
+export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url')
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS)
   await db.insert(sessions).values({ tokenHash: hashToken(token), userId, expiresAt })
@@ -72,6 +70,13 @@ function cookieOptions(): CookieOptions {
     path: '/',
     ...(config.cookieDomain ? { domain: config.cookieDomain } : {}),
   }
+}
+
+/** The session token carried by the request, or null if there isn't a usable one. */
+export function readSessionCookie(req: Request): string | null {
+  const cookies = req.cookies as Record<string, unknown> | undefined
+  const token = cookies?.[SESSION_COOKIE]
+  return typeof token === 'string' && token !== '' ? token : null
 }
 
 export function setSessionCookie(res: Response, token: string, expiresAt: Date): void {

@@ -3,9 +3,11 @@ import type { NextFunction, Request, Response } from 'express'
 import { db } from '../db/index.js'
 import { tripMembers } from '../db/schema.js'
 import { ApiError, notFound } from '../errors.js'
-import { SESSION_COOKIE, validateSessionToken, type SessionUser } from './sessions.js'
+import { readSessionCookie, validateSessionToken, type SessionUser } from './sessions.js'
 
 declare global {
+  // Module augmentation is the only way to add request properties to Express.
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       user?: SessionUser
@@ -14,14 +16,9 @@ declare global {
   }
 }
 
-export async function requireUser(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  const token: unknown = req.cookies?.[SESSION_COOKIE]
-  const user =
-    typeof token === 'string' && token !== '' ? await validateSessionToken(token) : null
+export async function requireUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const token = readSessionCookie(req)
+  const user = token ? await validateSessionToken(token) : null
   if (!user) throw new ApiError(401, 'Authentication required')
   req.user = user
   next()
@@ -47,10 +44,7 @@ export type TripMember = typeof tripMembers.$inferSelect
  * The user's membership row for a trip, or 404. Non-members get the same 404
  * as a nonexistent trip so trip existence never leaks.
  */
-export async function requireTripMember(
-  userId: string,
-  tripId: string,
-): Promise<TripMember> {
+export async function requireTripMember(userId: string, tripId: string): Promise<TripMember> {
   const [member] = await db
     .select()
     .from(tripMembers)
@@ -65,10 +59,7 @@ export async function withTripMember(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
-  req.tripMember = await requireTripMember(
-    currentUser(req).id,
-    req.params.tripId as string,
-  )
+  req.tripMember = await requireTripMember(currentUser(req).id, req.params.tripId as string)
   next()
 }
 

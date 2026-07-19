@@ -6,12 +6,12 @@ import { users } from '../db/schema.js'
 import { ApiError, isUniqueViolation } from '../errors.js'
 import { loginLimiter, registerLimiter } from '../middleware/rate-limit.js'
 import { requireUser, currentUser } from './middleware.js'
-import { hashPassword, verifyPassword } from './passwords.js'
+import { hashPassword, verifyDummyPassword, verifyPassword } from './passwords.js'
 import {
-  SESSION_COOKIE,
   clearSessionCookie,
   createSession,
   destroySession,
+  readSessionCookie,
   setSessionCookie,
 } from './sessions.js'
 
@@ -52,8 +52,12 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
   const body = credentialsSchema.parse(req.body)
   const [user] = await db.select().from(users).where(eq(users.email, body.email))
 
-  // Same status and body whether the email is unknown or the password is wrong.
-  const ok = user && (await verifyPassword(user.passwordHash, body.password))
+  // Same status, body, and roughly the same latency whether the email is
+  // unknown or the password is wrong: the miss path still pays for one argon2
+  // verification, so timing does not reveal which emails have accounts.
+  const ok = user
+    ? await verifyPassword(user.passwordHash, body.password)
+    : await verifyDummyPassword(body.password)
   if (!ok || !user) throw new ApiError(401, 'Invalid credentials')
 
   const { token, expiresAt } = await createSession(user.id)
@@ -62,8 +66,8 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
 })
 
 authRouter.post('/logout', async (req, res) => {
-  const token: unknown = req.cookies?.[SESSION_COOKIE]
-  if (typeof token === 'string' && token !== '') await destroySession(token)
+  const token = readSessionCookie(req)
+  if (token) await destroySession(token)
   clearSessionCookie(res)
   res.status(204).end()
 })
