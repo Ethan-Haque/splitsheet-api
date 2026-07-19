@@ -36,6 +36,11 @@ export function tripViewers(tripId: string): ViewerJson[] {
   }))
 }
 
+/** Trips that currently have at least one viewer. */
+export function tripsWithViewers(): string[] {
+  return [...presenceByTrip.keys()]
+}
+
 function broadcastSnapshot(tripId: string): void {
   void publishToTrip(tripId, {
     type: 'presence',

@@ -195,6 +195,65 @@ describe('GET /api/events', () => {
     expect(cleared).toMatchObject({ viewers: [] })
   })
 
+  it('sends the current viewers to a newly connected client', async () => {
+    const { alice, bob, trip } = await tripWithTwoUsers()
+    // Client ids are unique per test: clearClientPresence spans every trip, so
+    // a close landing after the test ends would otherwise reach into the next.
+    await bob.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-snapshot', viewing: true, editing: null })
+
+    // Alice connects after the fact and must learn about Bob without waiting
+    // for another mutation.
+    const aliceSse = await connect(alice, 'alice-snapshot')
+    const presence = await aliceSse.next((e) => e.type === 'presence')
+    expect(presence).toMatchObject({
+      tripId: trip.id,
+      viewers: [{ clientId: 'bob-snapshot', userId: bob.id, name: 'Bob' }],
+    })
+  })
+
+  it('keeps presence when a reconnecting client closes its stale connection', async () => {
+    const { alice, bob, trip } = await tripWithTwoUsers()
+    const aliceSse = await connect(alice, 'alice-reconnect')
+    const staleSse = await connect(bob, 'bob-reconnect')
+
+    await bob.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-reconnect', viewing: true, editing: null })
+    await aliceSse.next((e) => e.type === 'presence' && e.viewers.length === 1)
+
+    // Bob reconnects under the same clientId, then the old socket's close
+    // lands: the dead connection must not evict the live one's presence.
+    await connect(bob, 'bob-reconnect')
+    staleSse.close()
+    await aliceSse.expectNone()
+
+    // Still present, as a fresh connection's snapshot confirms.
+    const laterSse = await connect(alice, 'alice-reconnect-2')
+    expect(await laterSse.next((e) => e.type === 'presence')).toMatchObject({
+      viewers: [{ clientId: 'bob-reconnect' }],
+    })
+  })
+
+  it('clears presence when the newest connection closes, even if an older one lingers', async () => {
+    const { alice, bob, trip } = await tripWithTwoUsers()
+    const aliceSse = await connect(alice, 'alice-leak')
+    // A closed EventSource does not always tear its request down server-side,
+    // so a tab can leave a connection behind that never fires 'close'. Cleanup
+    // must not wait on it.
+    await connect(bob, 'bob-leak')
+    const newest = await connect(bob, 'bob-leak')
+
+    await bob.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-leak', viewing: true, editing: null })
+    await aliceSse.next((e) => e.type === 'presence' && e.viewers.length === 1)
+
+    newest.close()
+    expect(await aliceSse.next((e) => e.type === 'presence')).toMatchObject({ viewers: [] })
+  })
+
   it('notifies and evicts a removed member', async () => {
     const { alice, bob, trip } = await tripWithTwoUsers()
     const bobMember = trip.people.find((p) => p.name === 'Bob')!

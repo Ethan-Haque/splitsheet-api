@@ -18,6 +18,15 @@ export type Connection = {
 }
 
 const connectionsByUser = new Map<string, Set<Connection>>()
+/**
+ * The newest connection opened for each clientId. A reconnecting tab reuses its
+ * clientId, so the old socket's close can land after the new one has already
+ * re-asserted presence; comparing against the newest tells a dead tab apart
+ * from a superseded one. Deliberately not a liveness count — a closed
+ * EventSource does not always tear its request down server-side, and a leaked
+ * connection that never fires 'close' would pin any such count above zero.
+ */
+const latestByClient = new Map<string, Connection>()
 
 export function addConnection(conn: Connection): void {
   let set = connectionsByUser.get(conn.userId)
@@ -26,13 +35,24 @@ export function addConnection(conn: Connection): void {
     connectionsByUser.set(conn.userId, set)
   }
   set.add(conn)
+  latestByClient.set(conn.clientId, conn)
 }
 
 export function removeConnection(conn: Connection): void {
   const set = connectionsByUser.get(conn.userId)
-  if (!set) return
-  set.delete(conn)
-  if (set.size === 0) connectionsByUser.delete(conn.userId)
+  if (set) {
+    set.delete(conn)
+    if (set.size === 0) connectionsByUser.delete(conn.userId)
+  }
+  if (latestByClient.get(conn.clientId) === conn) latestByClient.delete(conn.clientId)
+}
+
+/**
+ * Whether this is still the newest connection for its clientId. Must be read
+ * before removeConnection.
+ */
+export function isLatestConnection(conn: Connection): boolean {
+  return latestByClient.get(conn.clientId) === conn
 }
 
 export function writeEvent(res: Response, event: ServerEvent): void {
