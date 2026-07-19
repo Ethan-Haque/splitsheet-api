@@ -23,7 +23,7 @@ export function validationError(fields: Record<string, string>): ApiError {
 
 /** True if the error (or any of its causes) is a Postgres unique violation. */
 export function isUniqueViolation(err: unknown): boolean {
-  for (let e = err; e instanceof Error; e = e.cause as Error) {
+  for (let e = err; e instanceof Error; e = e.cause) {
     if ((e as { code?: string }).code === '23505') return true
     if (!(e.cause instanceof Error)) break
   }

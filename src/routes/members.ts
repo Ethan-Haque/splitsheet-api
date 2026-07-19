@@ -13,6 +13,7 @@ import {
 import { actorOf, recordChange } from '../activity.js'
 import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
 import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
+import { PALETTE_SIZE } from '../constants.js'
 import { colorSchema, nameSchema } from '../validation.js'
 import { loadTripJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
@@ -29,16 +30,16 @@ const memberBodySchema = z
     message: 'Provide exactly one of name or userId',
   })
 
-/** Cycles palette colors 1–5 by how many members the trip already has. */
+/** Cycles through the palette by how many members the trip already has. */
 export function nextColor(existingCount: number): number {
-  return (existingCount % 5) + 1
+  return (existingCount % PALETTE_SIZE) + 1
 }
 
 /** The least-used palette color among `existing` (ties go to the lowest). */
 export function leastUsedColor(existing: number[]): number {
-  const counts = [0, 0, 0, 0, 0]
+  const counts = new Array<number>(PALETTE_SIZE).fill(0)
   for (const color of existing) {
-    if (color >= 1 && color <= 5) counts[color - 1]!++
+    if (color >= 1 && color <= PALETTE_SIZE) counts[color - 1]!++
   }
   return counts.indexOf(Math.min(...counts)) + 1
 }
@@ -77,9 +78,7 @@ membersRouter.post('/', async (req, res) => {
         const [existing] = await tx
           .select({ id: tripMembers.id })
           .from(tripMembers)
-          .where(
-            and(eq(tripMembers.tripId, tripId), eq(tripMembers.userId, body.userId)),
-          )
+          .where(and(eq(tripMembers.tripId, tripId), eq(tripMembers.userId, body.userId)))
         if (existing) throw new ApiError(409, 'Already a member of this trip')
       }
       const colors = await tx

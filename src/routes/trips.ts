@@ -16,16 +16,8 @@ import {
   users,
 } from '../db/schema.js'
 import { ApiError, validationError } from '../errors.js'
-import {
-  currentTripMember,
-  currentUser,
-  withTripMember,
-} from '../auth/middleware.js'
-import {
-  loadTripJson,
-  loadTripSummariesJson,
-  loadUserTripsJson,
-} from '../serialize.js'
+import { currentTripMember, currentUser, withTripMember } from '../auth/middleware.js'
+import { loadTripJson, loadTripSummariesJson, loadUserTripsJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
@@ -43,6 +35,9 @@ const currencyCodeSchema = z
   .regex(/^[A-Z]{3}$/, 'Use an ISO 4217 code like USD')
   .refine((code) => CURRENCY_CODES.includes(code), 'Unsupported currency')
 
+/** Members addable at creation time; the creator's own row makes up the 50th. */
+const MAX_INITIAL_MEMBERS = 49
+
 const createTripSchema = z.object({
   name: tripNameSchema,
   location: z.string().trim().max(200).optional(),
@@ -53,10 +48,10 @@ const createTripSchema = z.object({
   currencyCode: currencyCodeSchema.optional(),
   ghostMembers: z
     .array(z.object({ name: nameSchema, color: colorSchema.optional() }))
-    .max(49)
+    .max(MAX_INITIAL_MEMBERS)
     .optional(),
   // Friends of the creator, added as linked members alongside the ghosts.
-  memberUserIds: z.array(z.string().uuid()).max(49).optional(),
+  memberUserIds: z.array(z.string().uuid()).max(MAX_INITIAL_MEMBERS).optional(),
 })
 
 const patchTripSchema = z
@@ -189,8 +184,7 @@ tripsRouter.use('/:tripId', withTripMember, tripRouter)
  */
 tripRouter.get('/', async (req, res) => {
   const tripId = currentTripMember(req).tripId
-  const since =
-    typeof req.query.since === 'string' ? new Date(req.query.since) : null
+  const since = typeof req.query.since === 'string' ? new Date(req.query.since) : null
   if (since && !Number.isNaN(since.getTime())) {
     const [row] = await db
       .select({ updatedAt: trips.updatedAt })
@@ -240,12 +234,8 @@ tripRouter.patch('/', async (req, res) => {
       ...(body.startDate !== undefined ? { startDate: body.startDate } : {}),
       ...(body.endDate !== undefined ? { endDate: body.endDate } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
-      ...(body.currencyCode !== undefined
-        ? { currencyCode: body.currencyCode }
-        : {}),
-      ...(body.cover !== undefined
-        ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) }
-        : {}),
+      ...(body.currencyCode !== undefined ? { currencyCode: body.currencyCode } : {}),
+      ...(body.cover !== undefined ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) } : {}),
     })
     .where(eq(trips.id, tripId))
   const updated = await loadTripJson(db, tripId)

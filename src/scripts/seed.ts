@@ -60,7 +60,11 @@ type FixtureTrip = {
   charges: FixtureCharge[]
 }
 
-/** Verbatim from the frontend's DEMO_TRIPS. */
+/**
+ * Verbatim from the frontend's DEMO_TRIPS. Left unformatted: one row per
+ * expense keeps the fixtures readable as a table.
+ */
+// prettier-ignore
 const FIXTURE_TRIPS: FixtureTrip[] = [
   {
     name: 'Amalfi Coast',

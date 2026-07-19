@@ -28,6 +28,13 @@ export const COVER_GRADIENTS = [
 export const TRIP_STATUSES = ['active', 'upcoming', 'settled'] as const
 
 /**
+ * Member avatar colors are stored as a 1-based index into the frontend's
+ * palette. The `trip_members_color_range` CHECK in `db/schema.ts` hardcodes the
+ * same bound; widening the palette needs a migration.
+ */
+export const PALETTE_SIZE = 5
+
+/**
  * How an expense divides between its participants: equally, by integer share
  * weights, or by exact per-person amounts. Percent splits are a frontend
  * affordance compiled to `shares` (percent × 100).
@@ -60,7 +67,7 @@ export function currencySymbol(code: string): string {
   return CURRENCY_SYMBOLS[code] ?? '$'
 }
 
-/** Same rounding as the frontend's `round2`. */
+/** Same rounding as the frontend's `round2`, duplicated in `balances.ts`. */
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
 }

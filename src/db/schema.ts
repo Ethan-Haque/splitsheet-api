@@ -32,7 +32,9 @@ export const splitModeEnum = pgEnum('split_mode', SPLIT_MODES)
 export const users = pgTable(
   'users',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     // Normalized to lowercase at the API boundary before insert/lookup.
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
@@ -45,7 +47,9 @@ export const users = pgTable(
 export const sessions = pgTable(
   'sessions',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tokenHash: text('token_hash').notNull(),
     userId: uuid('user_id')
       .notNull()
@@ -65,7 +69,9 @@ export const sessions = pgTable(
 export const friendships = pgTable(
   'friendships',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     userA: uuid('user_a')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -84,7 +90,9 @@ export const friendships = pgTable(
 export const trips = pgTable(
   'trips',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     name: text('name').notNull(),
     location: text('location').notNull().default(''),
     startDate: date('start_date', { mode: 'string' }).notNull(),
@@ -103,7 +111,9 @@ export const trips = pgTable(
 export const tripMembers = pgTable(
   'trip_members',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
@@ -119,6 +129,7 @@ export const tripMembers = pgTable(
       .on(t.tripId, t.userId)
       .where(sql`${t.userId} IS NOT NULL`),
     index('trip_members_trip_id_idx').on(t.tripId),
+    // Literal rather than PALETTE_SIZE: changing it requires a migration.
     check('trip_members_color_range', sql`${t.color} BETWEEN 1 AND 5`),
   ],
 )
@@ -126,7 +137,9 @@ export const tripMembers = pgTable(
 export const expenses = pgTable(
   'expenses',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
@@ -162,15 +175,23 @@ export const expenseParticipants = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.expenseId, t.memberId] }),
-    check('expense_participants_share_units_positive', sql`${t.shareUnits} IS NULL OR ${t.shareUnits} > 0`),
-    check('expense_participants_amount_positive', sql`${t.amountCents} IS NULL OR ${t.amountCents} > 0`),
+    check(
+      'expense_participants_share_units_positive',
+      sql`${t.shareUnits} IS NULL OR ${t.shareUnits} > 0`,
+    ),
+    check(
+      'expense_participants_amount_positive',
+      sql`${t.amountCents} IS NULL OR ${t.amountCents} > 0`,
+    ),
   ],
 )
 
 export const charges = pgTable(
   'charges',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
@@ -195,7 +216,9 @@ export const charges = pgTable(
 export const settlements = pgTable(
   'settlements',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
@@ -226,7 +249,9 @@ export const settlements = pgTable(
 export const activityLog = pgTable(
   'activity_log',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
@@ -248,7 +273,9 @@ export const activityLog = pgTable(
 export const tripInvites = pgTable(
   'trip_invites',
   {
-    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
