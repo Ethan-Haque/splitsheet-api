@@ -7,6 +7,7 @@ import { charges } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
 import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
 import { chargeJson } from '../serialize.js'
+import { origin, publishToTrip } from '../realtime/registry.js'
 import {
   amountSchema,
   amountToCents,
@@ -69,6 +70,12 @@ chargesRouter.post('/', async (req, res) => {
       },
     })
     return chargeJson(charge!)
+  })
+  void publishToTrip(tripId, {
+    type: 'charge:upsert',
+    tripId,
+    origin: origin(req),
+    charge: created,
   })
   res.status(201).json(created)
 })
@@ -158,6 +165,12 @@ chargesRouter.delete('/:chargeId', async (req, res) => {
         amountCents: deleted.amountCents,
       },
     })
+  })
+  void publishToTrip(tripId, {
+    type: 'charge:delete',
+    tripId,
+    origin: origin(req),
+    chargeId,
   })
   res.status(204).end()
 })
