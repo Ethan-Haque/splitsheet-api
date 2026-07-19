@@ -16,9 +16,7 @@ export default async function setup(): Promise<void> {
   const admin = new pg.Client({ connectionString: adminUrl.toString() })
   await admin.connect()
   try {
-    const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [
-      dbName,
-    ])
+    const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName])
     if (exists.rowCount === 0) {
       await admin.query(`CREATE DATABASE "${dbName.replaceAll('"', '""')}"`)
     }

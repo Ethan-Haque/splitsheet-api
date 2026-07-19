@@ -103,9 +103,7 @@ describe('invites', () => {
 
     const bob = await registerUser('Bob')
     expect((await bob.agent.post('/api/invites/nope/accept')).status).toBe(404)
-    expect(
-      (await bob.agent.post(`/api/invites/${invite.body.code}/accept`)).status,
-    ).toBe(404)
+    expect((await bob.agent.post(`/api/invites/${invite.body.code}/accept`)).status).toBe(404)
     expect((await bob.agent.get('/api/trips')).body).toEqual([])
   })
 

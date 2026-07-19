@@ -193,10 +193,7 @@ expensesRouter.post('/bulk', async (req, res) => {
       type: 'expenses.imported',
       payload: {
         count: results.length,
-        amountCents: results.reduce(
-          (sum, e) => sum + amountToCents(e.amount, 'amount'),
-          0,
-        ),
+        amountCents: results.reduce((sum, e) => sum + amountToCents(e.amount, 'amount'), 0),
       },
     })
     return results
@@ -210,10 +207,11 @@ expensesRouter.post('/bulk', async (req, res) => {
   res.status(201).json(created)
 })
 
-const expensePatchSchema = expenseBodySchema.partial().refine(
-  (body) => Object.keys(body).length > 0,
-  { message: 'Provide at least one field to update' },
-)
+const expensePatchSchema = expenseBodySchema
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, {
+    message: 'Provide at least one field to update',
+  })
 
 expensesRouter.patch('/:expenseId', async (req, res) => {
   const member = currentTripMember(req)
@@ -288,12 +286,8 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       .where(eq(expenses.id, expenseId))
       .returning()
 
-    await tx
-      .delete(expenseParticipants)
-      .where(eq(expenseParticipants.expenseId, expenseId))
-    await tx
-      .insert(expenseParticipants)
-      .values(rows.map((row) => ({ expenseId, ...row })))
+    await tx.delete(expenseParticipants).where(eq(expenseParticipants.expenseId, expenseId))
+    await tx.insert(expenseParticipants).values(rows.map((row) => ({ expenseId, ...row })))
     await recordChange(tx, {
       tripId,
       actor: actorOf(member),

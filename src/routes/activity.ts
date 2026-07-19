@@ -34,10 +34,7 @@ activityRouter.get('/', async (req, res) => {
     .from(activityLog)
     .innerJoin(
       tripMembers,
-      and(
-        eq(tripMembers.tripId, activityLog.tripId),
-        eq(tripMembers.userId, userId),
-      ),
+      and(eq(tripMembers.tripId, activityLog.tripId), eq(tripMembers.userId, userId)),
     )
     .innerJoin(trips, eq(trips.id, activityLog.tripId))
     .orderBy(desc(activityLog.createdAt), desc(activityLog.id))

@@ -36,11 +36,7 @@ describe('activity log', () => {
     const items = await feed(user)
     // Newest first: settlement, charge, expense (member.* entries are not
     // written for creation-time ghosts).
-    expect(items.map((i) => i.type)).toEqual([
-      'settlement.added',
-      'charge.added',
-      'expense.added',
-    ])
+    expect(items.map((i) => i.type)).toEqual(['settlement.added', 'charge.added', 'expense.added'])
     expect(items[2]).toMatchObject({
       tripId: trip.id,
       tripName: trip.name,
@@ -106,19 +102,13 @@ describe('activity log', () => {
     const joiner = await registerUser('Leo')
     const trip = await createTrip(owner)
 
-    const added = await owner.agent
-      .post(`/api/trips/${trip.id}/members`)
-      .send({ name: 'Sam' })
+    const added = await owner.agent.post(`/api/trips/${trip.id}/members`).send({ name: 'Sam' })
     await owner.agent.delete(`/api/trips/${trip.id}/members/${added.body.id}`)
     const invite = await owner.agent.post(`/api/trips/${trip.id}/invites`).send({})
     await joiner.agent.post(`/api/invites/${invite.body.code}/accept`)
 
     const items = await feed(owner)
-    expect(items.map((i) => i.type)).toEqual([
-      'member.joined',
-      'member.removed',
-      'member.added',
-    ])
+    expect(items.map((i) => i.type)).toEqual(['member.joined', 'member.removed', 'member.added'])
     expect(items[0]!.actorName).toBe('Leo')
     expect(items[1]).toMatchObject({ actorName: 'Maya', targetName: 'Sam' })
     expect(items[2]).toMatchObject({ actorName: 'Maya', targetName: 'Sam' })

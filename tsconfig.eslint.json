@@ -1,0 +1,10 @@
+// Type-aware linting covers the tests and config files too, which the build
+// tsconfig deliberately leaves out of `dist/`.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["src", "test", "drizzle.config.ts", "vitest.config.ts"]
+}

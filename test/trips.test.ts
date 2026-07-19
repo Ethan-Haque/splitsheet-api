@@ -28,9 +28,20 @@ describe('trips', () => {
     // Exact key set — nothing extra leaks (internal timestamps, indexes).
     expect(Object.keys(trip).sort()).toEqual(
       [
-        'id', 'name', 'location', 'startDate', 'endDate',
-        'cover', 'status', 'currency', 'currencyCode', 'updatedAt', 'people',
-        'expenses', 'charges', 'settlements',
+        'id',
+        'name',
+        'location',
+        'startDate',
+        'endDate',
+        'cover',
+        'status',
+        'currency',
+        'currencyCode',
+        'updatedAt',
+        'people',
+        'expenses',
+        'charges',
+        'settlements',
       ].sort(),
     )
     expect(trip).toMatchObject({
@@ -106,10 +117,7 @@ describe('trips', () => {
 
     const res = await user.agent.get('/api/trips')
     expect(res.body.map((t: TripJson) => t.name)).toEqual(['Second', 'First'])
-    expect(res.body.map((t: TripJson) => t.cover)).toEqual([
-      COVER_GRADIENTS[1],
-      COVER_GRADIENTS[0],
-    ])
+    expect(res.body.map((t: TripJson) => t.cover)).toEqual([COVER_GRADIENTS[1], COVER_GRADIENTS[0]])
   })
 
   it('patches trip fields including cover-by-class-string', async () => {
@@ -136,9 +144,7 @@ describe('trips', () => {
       currencyCode: 'JPY',
     })
 
-    const bad = await user.agent
-      .patch(`/api/trips/${trip.id}`)
-      .send({ currencyCode: 'ZZZ' })
+    const bad = await user.agent.patch(`/api/trips/${trip.id}`).send({ currencyCode: 'ZZZ' })
     expect(bad.status).toBe(400)
   })
 
@@ -176,9 +182,7 @@ describe('trips', () => {
       amount: 65,
     })
 
-    const del = await user.agent.delete(
-      `/api/trips/${trip.id}/charges/${created.body.id}`,
-    )
+    const del = await user.agent.delete(`/api/trips/${trip.id}/charges/${created.body.id}`)
     expect(del.status).toBe(204)
     const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
     expect(reloaded!.charges).toEqual([])

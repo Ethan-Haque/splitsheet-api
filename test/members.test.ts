@@ -38,9 +38,7 @@ describe('trip members', () => {
     await makeFriends(maya, leo)
     const trip = await createTrip(maya)
 
-    const res = await maya.agent
-      .post(`/api/trips/${trip.id}/members`)
-      .send({ userId: leo.id })
+    const res = await maya.agent.post(`/api/trips/${trip.id}/members`).send({ userId: leo.id })
     expect(res.status).toBe(201)
     expect(res.body).toEqual({
       id: expect.any(String),
@@ -69,9 +67,7 @@ describe('trip members', () => {
     expect(notFriend.body.fields.userId).toBeDefined()
 
     await maya.agent.post(`/api/trips/${trip.id}/members`).send({ userId: leo.id })
-    const again = await maya.agent
-      .post(`/api/trips/${trip.id}/members`)
-      .send({ userId: leo.id })
+    const again = await maya.agent.post(`/api/trips/${trip.id}/members`).send({ userId: leo.id })
     expect(again.status).toBe(409)
   })
 
@@ -90,9 +86,7 @@ describe('trip members', () => {
     const user = await registerUser()
     const { trip, ghostIds } = await createTripWithGhosts(user, 2) // colors 1,2,3
     await user.agent.delete(`/api/trips/${trip.id}/members/${ghostIds[0]}`) // frees 2
-    const res = await user.agent
-      .post(`/api/trips/${trip.id}/members`)
-      .send({ name: 'Newcomer' })
+    const res = await user.agent.post(`/api/trips/${trip.id}/members`).send({ name: 'Newcomer' })
     expect(res.body.color).toBe(2)
   })
 
@@ -101,9 +95,7 @@ describe('trip members', () => {
     const { trip, ownerId, ghostIds } = await createTripWithGhosts(user, 3)
     const [payer, participant, chargee] = ghostIds as [string, string, string]
 
-    await user.agent
-      .post(`/api/trips/${trip.id}/expenses`)
-      .send(validExpense(payer, [participant]))
+    await user.agent.post(`/api/trips/${trip.id}/expenses`).send(validExpense(payer, [participant]))
     await user.agent
       .post(`/api/trips/${trip.id}/charges`)
       .send({ from: ownerId, to: chargee, description: 'IOU', amount: 5 })
@@ -126,9 +118,7 @@ describe('trip members', () => {
   it('never removes the owner, and 404s on unknown members', async () => {
     const user = await registerUser()
     const { trip, ownerId } = await createTripWithGhosts(user, 1)
-    expect(
-      (await user.agent.delete(`/api/trips/${trip.id}/members/${ownerId}`)).status,
-    ).toBe(409)
+    expect((await user.agent.delete(`/api/trips/${trip.id}/members/${ownerId}`)).status).toBe(409)
     expect(
       (
         await user.agent.delete(

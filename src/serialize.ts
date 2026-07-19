@@ -85,10 +85,7 @@ export type TripJson = {
 
 /** Dashboard shape: trip metadata plus the caller's precomputed stats —
     no expense/charge/settlement payload. */
-export type TripSummaryJson = Omit<
-  TripJson,
-  'expenses' | 'charges' | 'settlements'
-> & {
+export type TripSummaryJson = Omit<TripJson, 'expenses' | 'charges' | 'settlements'> & {
   /** Sum of all expenses, in dollars. */
   total: number
   /** Number of expenses. */
@@ -147,10 +144,7 @@ export function settlementJson(row: typeof settlements.$inferSelect): Settlement
 }
 
 /** Loads full Trip JSON for the given trip ids, newest-created trip first. */
-export async function loadTripsJson(
-  dbx: Db | Tx,
-  tripIds: string[],
-): Promise<TripJson[]> {
+export async function loadTripsJson(dbx: Db | Tx, tripIds: string[]): Promise<TripJson[]> {
   if (tripIds.length === 0) return []
 
   // Sequential on purpose: `dbx` may be a transaction, whose single client
@@ -222,9 +216,7 @@ export async function loadTripsJson(
       .filter((e) => e.tripId === trip.id)
       .map((e) => expenseJson(e, participantsByExpense.get(e.id) ?? [])),
     charges: chargeRows.filter((c) => c.tripId === trip.id).map(chargeJson),
-    settlements: settlementRows
-      .filter((s) => s.tripId === trip.id)
-      .map(settlementJson),
+    settlements: settlementRows.filter((s) => s.tripId === trip.id).map(settlementJson),
   }))
 }
 
@@ -251,9 +243,7 @@ export async function loadUserTripsJson(userId: string): Promise<TripJson[]> {
  * server-side and runs the vendored frontend balance math, so `myBalance`
  * matches the trip screen to the cent while the payload stays small.
  */
-export async function loadTripSummariesJson(
-  userId: string,
-): Promise<TripSummaryJson[]> {
+export async function loadTripSummariesJson(userId: string): Promise<TripSummaryJson[]> {
   const tripsJson = await loadUserTripsJson(userId)
   return tripsJson.map((trip) => {
     const { expenses: tripExpenses, charges: _c, settlements: _s, ...meta } = trip

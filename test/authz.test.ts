@@ -14,9 +14,18 @@ describe('authorization boundaries', () => {
       () => bob.agent.delete(`/api/trips/${trip.id}`),
       () => bob.agent.post(`/api/trips/${trip.id}/members`).send({ name: 'Eve' }),
       () => bob.agent.post(`/api/trips/${trip.id}/expenses`).send(validExpense(ownerId, [ownerId])),
-      () => bob.agent.post(`/api/trips/${trip.id}/expenses/bulk`).send([validExpense(ownerId, [ownerId])]),
-      () => bob.agent.post(`/api/trips/${trip.id}/charges`).send({ from: ownerId, to: ownerId, description: 'x', amount: 1 }),
-      () => bob.agent.post(`/api/trips/${trip.id}/settlements`).send({ from: ownerId, to: ownerId, date: '2026-07-02', amount: 1 }),
+      () =>
+        bob.agent
+          .post(`/api/trips/${trip.id}/expenses/bulk`)
+          .send([validExpense(ownerId, [ownerId])]),
+      () =>
+        bob.agent
+          .post(`/api/trips/${trip.id}/charges`)
+          .send({ from: ownerId, to: ownerId, description: 'x', amount: 1 }),
+      () =>
+        bob.agent
+          .post(`/api/trips/${trip.id}/settlements`)
+          .send({ from: ownerId, to: ownerId, date: '2026-07-02', amount: 1 }),
       () => bob.agent.post(`/api/trips/${trip.id}/invites`).send({}),
     ]
     for (const attempt of attempts) {

@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  BALANCE_EPSILON,
-  computeBalances,
-  round2,
-  shareOf,
-} from '../src/balances.js'
+import { BALANCE_EPSILON, computeBalances, round2, shareOf } from '../src/balances.js'
 import { createTripWithGhosts, registerUser, validExpense } from './helpers.js'
 import type { TripJson } from '../src/serialize.js'
 
@@ -70,11 +65,9 @@ describe('expenses', () => {
     const good = () => validExpense(ownerId, [ownerId, ghostIds[0]!])
 
     // Row 1 is valid; row 2 references a member of no trip → tx-time failure.
-    const res = await user.agent.post(`/api/trips/${trip.id}/expenses/bulk`).send([
-      good(),
-      { ...good(), paidBy: '00000000-0000-4000-8000-000000000000' },
-      good(),
-    ])
+    const res = await user.agent
+      .post(`/api/trips/${trip.id}/expenses/bulk`)
+      .send([good(), { ...good(), paidBy: '00000000-0000-4000-8000-000000000000' }, good()])
     expect(res.status).toBe(400)
     expect(res.body.fields['1.paidBy']).toBeDefined()
 
@@ -216,9 +209,9 @@ describe('expenses', () => {
       { [ownerId]: 1.5, [ghostIds[0]!]: 1 },
       { [ownerId]: 0, [ghostIds[0]!]: 1 },
     ]) {
-      const res = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
-        validExpense(ownerId, participants, { splitMode: 'shares', splits }),
-      )
+      const res = await user.agent
+        .post(`/api/trips/${trip.id}/expenses`)
+        .send(validExpense(ownerId, participants, { splitMode: 'shares', splits }))
       expect(res.status).toBe(400)
     }
 
@@ -232,9 +225,9 @@ describe('expenses', () => {
     expect(stranger.status).toBe(400)
 
     // Equal mode with stray per-person values.
-    const stray = await user.agent.post(`/api/trips/${trip.id}/expenses`).send(
-      validExpense(ownerId, participants, { splits: { [ownerId]: 1 } }),
-    )
+    const stray = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, participants, { splits: { [ownerId]: 1 } }))
     expect(stray.status).toBe(400)
   })
 
@@ -276,13 +269,9 @@ describe('expenses', () => {
       .post(`/api/trips/${trip.id}/expenses`)
       .send(validExpense(ownerId, [ownerId]))
 
-    const del = await user.agent.delete(
-      `/api/trips/${trip.id}/expenses/${created.body.id}`,
-    )
+    const del = await user.agent.delete(`/api/trips/${trip.id}/expenses/${created.body.id}`)
     expect(del.status).toBe(204)
-    const again = await user.agent.delete(
-      `/api/trips/${trip.id}/expenses/${created.body.id}`,
-    )
+    const again = await user.agent.delete(`/api/trips/${trip.id}/expenses/${created.body.id}`)
     expect(again.status).toBe(404)
     const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
     expect(reloaded!.expenses).toEqual([])

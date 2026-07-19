@@ -27,12 +27,7 @@ describe('validation rules', () => {
     await expectExpense400(user, trip.id, { ...ok, amount: 'abc' }, 'amount')
     await expectExpense400(user, trip.id, { ...ok, participants: [] }, 'participants')
     await expectExpense400(user, trip.id, { ...ok, paidBy: FOREIGN_ID }, 'paidBy')
-    await expectExpense400(
-      user,
-      trip.id,
-      { ...ok, participants: [FOREIGN_ID] },
-      'participants.0',
-    )
+    await expectExpense400(user, trip.id, { ...ok, participants: [FOREIGN_ID] }, 'participants.0')
     await expectExpense400(user, trip.id, { ...ok, category: 'Souvenirs' }, 'category')
     await expectExpense400(user, trip.id, { ...ok, date: '06/12/2026' }, 'date')
     await expectExpense400(user, trip.id, { ...ok, date: '2026-13-40' }, 'date')
@@ -47,12 +42,7 @@ describe('validation rules', () => {
     const { trip } = await createTripWithGhosts(user)
     const other = await createTripWithGhosts(user)
     // Valid member id, wrong trip → still a 400.
-    await expectExpense400(
-      user,
-      trip.id,
-      validExpense(other.ownerId, [other.ownerId]),
-      'paidBy',
-    )
+    await expectExpense400(user, trip.id, validExpense(other.ownerId, [other.ownerId]), 'paidBy')
   })
 
   it('rejects invalid charges', async () => {
@@ -107,9 +97,7 @@ describe('validation rules', () => {
     const emptyPatch = await user.agent.patch(`/api/trips/${trip.id}`).send({})
     expect(emptyPatch.status).toBe(400)
 
-    const badStatus = await user.agent
-      .patch(`/api/trips/${trip.id}`)
-      .send({ status: 'archived' })
+    const badStatus = await user.agent.patch(`/api/trips/${trip.id}`).send({ status: 'archived' })
     expect(badStatus.status).toBe(400)
     expect(badStatus.body.fields.status).toBeDefined()
   })

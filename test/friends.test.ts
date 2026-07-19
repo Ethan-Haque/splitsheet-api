@@ -12,21 +12,15 @@ describe('friends', () => {
     expect(res.body).toEqual({ id: leo.id, email: leo.email, displayName: 'Leo' })
 
     const mayaList = await maya.agent.get('/api/friends')
-    expect(mayaList.body).toEqual([
-      { id: leo.id, email: leo.email, displayName: 'Leo' },
-    ])
+    expect(mayaList.body).toEqual([{ id: leo.id, email: leo.email, displayName: 'Leo' }])
     const leoList = await leo.agent.get('/api/friends')
-    expect(leoList.body).toEqual([
-      { id: maya.id, email: maya.email, displayName: 'Maya' },
-    ])
+    expect(leoList.body).toEqual([{ id: maya.id, email: maya.email, displayName: 'Maya' }])
   })
 
   it('matches emails case-insensitively', async () => {
     const maya = await registerUser('Maya')
     const leo = await registerUser('Leo')
-    const res = await maya.agent
-      .post('/api/friends')
-      .send({ email: leo.email.toUpperCase() })
+    const res = await maya.agent.post('/api/friends').send({ email: leo.email.toUpperCase() })
     expect(res.status).toBe(201)
     expect(res.body.id).toBe(leo.id)
   })
@@ -35,9 +29,7 @@ describe('friends', () => {
     const maya = await registerUser('Maya')
     const leo = await registerUser('Leo')
 
-    const unknown = await maya.agent
-      .post('/api/friends')
-      .send({ email: 'nobody@example.com' })
+    const unknown = await maya.agent.post('/api/friends').send({ email: 'nobody@example.com' })
     expect(unknown.status).toBe(400)
     expect(unknown.body.fields.email).toBeDefined()
 
@@ -65,15 +57,11 @@ describe('friends', () => {
       user: { id: leo.id, email: leo.email, displayName: 'Leo' },
     })
 
-    const miss = await maya.agent
-      .post('/api/friends/lookup')
-      .send({ email: 'nobody@example.com' })
+    const miss = await maya.agent.post('/api/friends/lookup').send({ email: 'nobody@example.com' })
     expect(miss.status).toBe(200)
     expect(miss.body).toEqual({ registered: false })
 
-    const invalid = await maya.agent
-      .post('/api/friends/lookup')
-      .send({ email: 'not-an-email' })
+    const invalid = await maya.agent.post('/api/friends/lookup').send({ email: 'not-an-email' })
     expect(invalid.status).toBe(400)
     expect(invalid.body.fields.email).toBeDefined()
   })
@@ -98,13 +86,10 @@ describe('friends', () => {
 
   it('requires authentication', async () => {
     expect((await request(app).get('/api/friends')).status).toBe(401)
-    expect(
-      (await request(app).post('/api/friends').send({ email: 'a@b.com' })).status,
-    ).toBe(401)
-    expect(
-      (await request(app).post('/api/friends/lookup').send({ email: 'a@b.com' }))
-        .status,
-    ).toBe(401)
+    expect((await request(app).post('/api/friends').send({ email: 'a@b.com' })).status).toBe(401)
+    expect((await request(app).post('/api/friends/lookup').send({ email: 'a@b.com' })).status).toBe(
+      401,
+    )
   })
 
   it('sorts the friends list by display name', async () => {
@@ -114,9 +99,6 @@ describe('friends', () => {
     await makeFriends(me, zoe)
     await makeFriends(me, ana)
     const res = await me.agent.get('/api/friends')
-    expect(res.body.map((f: { displayName: string }) => f.displayName)).toEqual([
-      'Ana',
-      'Zoe',
-    ])
+    expect(res.body.map((f: { displayName: string }) => f.displayName)).toEqual(['Ana', 'Zoe'])
   })
 })

@@ -17,9 +17,7 @@ async function getTrip(user: TestUser, tripId: string): Promise<TripJson> {
 
 /** Polls with ?since and returns the body ({unchanged} or a full trip). */
 async function poll(user: TestUser, tripId: string, since: string) {
-  const res = await user.agent.get(
-    `/api/trips/${tripId}?since=${encodeURIComponent(since)}`,
-  )
+  const res = await user.agent.get(`/api/trips/${tripId}?since=${encodeURIComponent(since)}`)
   expect(res.status).toBe(200)
   return res.body as { unchanged?: boolean; updatedAt: string }
 }
@@ -93,9 +91,7 @@ describe('GET /api/trips/:tripId', () => {
 
     // Deletes count too.
     const withData = await getTrip(user, trip.id)
-    await user.agent.delete(
-      `/api/trips/${trip.id}/expenses/${withData.expenses[0]!.id}`,
-    )
+    await user.agent.delete(`/api/trips/${trip.id}/expenses/${withData.expenses[0]!.id}`)
     expect((await poll(user, trip.id, updatedAt)).unchanged).toBeUndefined()
   })
 
@@ -153,9 +149,21 @@ describe('GET /api/trips?view=summary', () => {
 
     expect(Object.keys(summary!).sort()).toEqual(
       [
-        'id', 'name', 'location', 'startDate', 'endDate', 'cover', 'status',
-        'currency', 'currencyCode', 'updatedAt', 'people', 'total', 'entries',
-        'myMemberId', 'myBalance',
+        'id',
+        'name',
+        'location',
+        'startDate',
+        'endDate',
+        'cover',
+        'status',
+        'currency',
+        'currencyCode',
+        'updatedAt',
+        'people',
+        'total',
+        'entries',
+        'myMemberId',
+        'myBalance',
       ].sort(),
     )
 

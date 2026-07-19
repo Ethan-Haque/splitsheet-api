@@ -54,9 +54,7 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
     const [existing] = await tx
       .select({ id: tripMembers.id })
       .from(tripMembers)
-      .where(
-        and(eq(tripMembers.tripId, invite.tripId), eq(tripMembers.userId, user.id)),
-      )
+      .where(and(eq(tripMembers.tripId, invite.tripId), eq(tripMembers.userId, user.id)))
     // Accepting is idempotent: re-opening a link you already redeemed just
     // returns the trip, and an existing member who opens someone else's claim
     // link never steals the ghost row.
@@ -70,9 +68,7 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
       const [updated] = await tx
         .update(tripMembers)
         .set({ userId: user.id, name: user.displayName })
-        .where(
-          and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)),
-        )
+        .where(and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)))
         .returning({ id: tripMembers.id, color: tripMembers.color })
       memberColor = updated?.color ?? null
     }

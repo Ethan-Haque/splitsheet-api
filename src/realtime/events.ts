@@ -1,10 +1,4 @@
-import type {
-  ChargeJson,
-  ExpenseJson,
-  PersonJson,
-  SettlementJson,
-  TripJson,
-} from '../serialize.js'
+import type { ChargeJson, ExpenseJson, PersonJson, SettlementJson, TripJson } from '../serialize.js'
 
 /**
  * Events pushed to clients over GET /api/events (SSE). Payloads reuse the

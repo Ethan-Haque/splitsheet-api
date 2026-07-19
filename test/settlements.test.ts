@@ -26,9 +26,7 @@ describe('settlements', () => {
     const trips = (await user.agent.get('/api/trips')).body as TripJson[]
     expect(trips.find((t) => t.id === trip.id)!.settlements).toEqual([res.body])
 
-    const del = await user.agent.delete(
-      `/api/trips/${trip.id}/settlements/${res.body.id}`,
-    )
+    const del = await user.agent.delete(`/api/trips/${trip.id}/settlements/${res.body.id}`)
     expect(del.status).toBe(204)
 
     const after = (await user.agent.get('/api/trips')).body as TripJson[]
@@ -91,9 +89,7 @@ describe('settlements', () => {
       date: '2026-07-04',
       amount: 10,
     })
-    const res = await user.agent.delete(
-      `/api/trips/${trip.id}/members/${ghostIds[0]}`,
-    )
+    const res = await user.agent.delete(`/api/trips/${trip.id}/members/${ghostIds[0]}`)
     expect(res.status).toBe(409)
   })
 
@@ -182,12 +178,15 @@ describe('PATCH settlements and charges', () => {
     expect(empty.status).toBe(400)
   })
 
-  it('404s for another trip\'s settlement id', async () => {
+  it("404s for another trip's settlement id", async () => {
     const user = await registerUser()
     const { trip, ownerId, ghostIds } = await createTripWithGhosts(user)
     const other = await registerUser()
-    const { trip: otherTrip, ownerId: otherOwner, ghostIds: otherGhosts } =
-      await createTripWithGhosts(other)
+    const {
+      trip: otherTrip,
+      ownerId: otherOwner,
+      ghostIds: otherGhosts,
+    } = await createTripWithGhosts(other)
     const foreign = await other.agent
       .post(`/api/trips/${otherTrip.id}/settlements`)
       .send({ from: otherGhosts[0], to: otherOwner, date: '2026-07-04', amount: 5 })

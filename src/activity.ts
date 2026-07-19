@@ -104,9 +104,7 @@ export function activityItemJson(
     ...(payload.description !== undefined ? { description: payload.description } : {}),
     ...(payload.fromName !== undefined ? { fromName: payload.fromName } : {}),
     ...(payload.targetName !== undefined ? { targetName: payload.targetName } : {}),
-    ...(payload.amountCents !== undefined
-      ? { amount: centsToDollars(payload.amountCents) }
-      : {}),
+    ...(payload.amountCents !== undefined ? { amount: centsToDollars(payload.amountCents) } : {}),
     ...(payload.count !== undefined ? { count: payload.count } : {}),
     createdAt: row.createdAt.toISOString(),
   }
