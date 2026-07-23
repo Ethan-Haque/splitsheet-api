@@ -1,3 +1,4 @@
+import path from 'node:path'
 import 'dotenv/config'
 
 function required(name: string, value: string | undefined): string {
@@ -30,4 +31,8 @@ export const config = {
     : required('DATABASE_URL', process.env.DATABASE_URL),
   cookieDomain: process.env.COOKIE_DOMAIN,
   cookieSameSite: cookieSameSite(process.env.COOKIE_SAMESITE),
+  // Where uploaded receipt images are written and served from. Relative paths
+  // resolve against the process cwd; mount a volume here in production.
+  uploadsDir: path.resolve(process.env.UPLOADS_DIR ?? 'uploads'),
+  maxReceiptBytes: Number(process.env.MAX_RECEIPT_BYTES ?? 5 * 1024 * 1024),
 } as const

@@ -276,4 +276,60 @@ describe('expenses', () => {
     const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
     expect(reloaded!.expenses).toEqual([])
   })
+
+  // 1×1 transparent PNG, enough for multer to accept the mimetype.
+  const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  )
+
+  it('uploads a receipt and attaches it to an expense', async () => {
+    const user = await registerUser()
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(user)
+
+    const up = await user.agent
+      .post(`/api/trips/${trip.id}/receipts`)
+      .attach('file', TINY_PNG, { filename: 'receipt.png', contentType: 'image/png' })
+    expect(up.status).toBe(201)
+    expect(up.body.url).toMatch(/^\/uploads\/receipts\/[\w.-]+\.png$/)
+
+    const created = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId, ghostIds[0]!], { receiptUrl: up.body.url }))
+    expect(created.status).toBe(201)
+    expect(created.body.receiptUrl).toBe(up.body.url)
+
+    const [reloaded] = (await user.agent.get('/api/trips')).body as TripJson[]
+    expect(reloaded!.expenses[0]!.receiptUrl).toBe(up.body.url)
+
+    // The file is reachable at the returned path.
+    const img = await user.agent.get(up.body.url)
+    expect(img.status).toBe(200)
+
+    // Null clears it, and the field drops out of the payload.
+    const cleared = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ receiptUrl: null })
+    expect(cleared.status).toBe(200)
+    expect(cleared.body.receiptUrl).toBeUndefined()
+  })
+
+  it('rejects a non-image upload and an arbitrary receipt path', async () => {
+    const user = await registerUser()
+    const { trip, ownerId } = await createTripWithGhosts(user)
+
+    const badType = await user.agent
+      .post(`/api/trips/${trip.id}/receipts`)
+      .attach('file', Buffer.from('not an image'), {
+        filename: 'x.txt',
+        contentType: 'text/plain',
+      })
+    expect(badType.status).toBe(400)
+
+    const badPath = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId], { receiptUrl: 'https://evil.example/x.png' }))
+    expect(badPath.status).toBe(400)
+    expect(badPath.body.fields.receiptUrl).toBeDefined()
+  })
 })

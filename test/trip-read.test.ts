@@ -158,6 +158,7 @@ describe('GET /api/trips?view=summary', () => {
         'status',
         'currency',
         'currencyCode',
+        'budget',
         'updatedAt',
         'people',
         'total',

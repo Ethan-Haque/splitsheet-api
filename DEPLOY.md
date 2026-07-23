@@ -27,6 +27,11 @@ container exits non-zero and Coolify keeps the previous deployment running.
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).
 
+   Receipt uploads are written to `UPLOADS_DIR` (defaults to `uploads/` under
+   the app dir) and served at `/uploads`. Mount a **persistent volume** there so
+   images survive redeploys; set `UPLOADS_DIR` to the mount path and optionally
+   `MAX_RECEIPT_BYTES` (defaults to 5 MB).
+
 5. **Port**: `4000`.
 6. **Health check**: HTTP GET **`/api/health`** on port 4000 (it verifies DB
    connectivity, not just process liveness).

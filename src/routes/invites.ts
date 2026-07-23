@@ -1,8 +1,9 @@
-import { and, count, eq, isNull } from 'drizzle-orm'
+import { and, asc, count, eq, isNull } from 'drizzle-orm'
 import { Router } from 'express'
 import { recordChange } from '../activity.js'
+import { COVER_GRADIENTS } from '../constants.js'
 import { db } from '../db/index.js'
-import { tripInvites, tripMembers, trips } from '../db/schema.js'
+import { tripInvites, tripMembers, trips, users } from '../db/schema.js'
 import { notFound } from '../errors.js'
 import { currentUser, requireUser } from '../auth/middleware.js'
 import { loadTripJson } from '../serialize.js'
@@ -18,23 +19,85 @@ function validCode(raw: unknown): string {
   return raw
 }
 
+/** Avatars shown in the preview card; the rest fold into a "+N" chip. */
+const PREVIEW_MEMBERS = 5
+
+/** Given name only, so a preview never publishes anyone's full name. */
+function firstName(name: string): string {
+  return name.split(' ')[0] || name
+}
+
 /**
- * Public preview for invite links: just enough to render "You've been invited
- * to join {trip}" before the recipient signs in. Deliberately omits the trip
- * id and everything else about the trip.
+ * Ghost members are often named by email (see the accept handler below), and
+ * the preview is public — so an address is reduced to its first character and
+ * domain before it leaves the server.
+ */
+function maskName(name: string): string {
+  const at = name.indexOf('@')
+  if (at <= 0 || name.includes(' ')) return firstName(name)
+  return `${name[0]}•••${name.slice(at)}`
+}
+
+/**
+ * Public preview for invite links: enough to render a trip card so the
+ * recipient can see what they are joining before signing in. Deliberately
+ * omits the trip id, every amount, and all emails and account ids.
  */
 invitesRouter.get('/:code', async (req, res) => {
   const code = validCode(req.params.code)
 
   const [invite] = await db
-    .select({ tripName: trips.name, expiresAt: tripInvites.expiresAt })
+    .select({
+      tripId: tripInvites.tripId,
+      claimMemberId: tripInvites.claimMemberId,
+      expiresAt: tripInvites.expiresAt,
+      tripName: trips.name,
+      location: trips.location,
+      startDate: trips.startDate,
+      endDate: trips.endDate,
+      status: trips.status,
+      coverIndex: trips.coverIndex,
+      invitedBy: users.displayName,
+    })
     .from(tripInvites)
     .innerJoin(trips, eq(trips.id, tripInvites.tripId))
+    .innerJoin(users, eq(users.id, tripInvites.createdBy))
     .where(eq(tripInvites.code, code))
   if (!invite) throw notFound()
   if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
 
-  res.json({ tripName: invite.tripName, expiresAt: invite.expiresAt })
+  const members = await db
+    .select({ name: tripMembers.name, color: tripMembers.color })
+    .from(tripMembers)
+    .where(eq(tripMembers.tripId, invite.tripId))
+    .orderBy(asc(tripMembers.createdAt))
+
+  let claimName: string | null = null
+  if (invite.claimMemberId) {
+    const [claim] = await db
+      .select({ name: tripMembers.name })
+      .from(tripMembers)
+      .where(eq(tripMembers.id, invite.claimMemberId))
+    claimName = claim ? maskName(claim.name) : null
+  }
+
+  res.json({
+    tripName: invite.tripName,
+    location: invite.location,
+    startDate: invite.startDate,
+    endDate: invite.endDate,
+    status: invite.status,
+    cover: COVER_GRADIENTS[invite.coverIndex],
+    memberCount: members.length,
+    // maskName, not firstName: any member row may still be an email-named ghost.
+    members: members.slice(0, PREVIEW_MEMBERS).map((m) => ({
+      name: maskName(m.name),
+      color: m.color,
+    })),
+    invitedBy: firstName(invite.invitedBy),
+    claimName,
+    expiresAt: invite.expiresAt,
+  })
 })
 
 /**

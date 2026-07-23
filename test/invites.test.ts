@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
+import { COVER_GRADIENTS } from '../src/constants.js'
 import { db } from '../src/db/index.js'
 import { tripInvites } from '../src/db/schema.js'
 import { app, createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
@@ -140,16 +141,91 @@ describe('invites', () => {
   })
 
   it('previews an invite without authentication', async () => {
-    const alice = await registerUser('Alice')
-    const trip = await createTrip(alice)
+    const alice = await registerUser('Alice Anderson')
+    const trip = await createTrip(alice, {
+      name: 'Tokyo 2026',
+      location: 'Tokyo, Japan',
+      status: 'upcoming',
+      cover: COVER_GRADIENTS[2],
+    })
     const invite = await alice.agent
       .post(`/api/trips/${trip.id}/invites`)
       .send({ expiresInDays: 7 })
 
     const res = await request(app).get(`/api/invites/${invite.body.code}`)
     expect(res.status).toBe(200)
-    // Only the greeting fields — nothing that identifies the trip.
-    expect(res.body).toEqual({ tripName: trip.name, expiresAt: invite.body.expiresAt })
+    expect(res.body).toEqual({
+      tripName: 'Tokyo 2026',
+      location: 'Tokyo, Japan',
+      startDate: trip.startDate,
+      endDate: trip.endDate,
+      status: 'upcoming',
+      cover: COVER_GRADIENTS[2],
+      memberCount: 1,
+      // Given name only — the account's surname stays private.
+      members: [{ name: 'Alice', color: trip.people[0]!.color }],
+      invitedBy: 'Alice',
+      claimName: null,
+      expiresAt: invite.body.expiresAt,
+    })
+  })
+
+  it('caps preview avatars at five while counting every member', async () => {
+    const alice = await registerUser('Alice')
+    const { trip } = await createTripWithGhosts(alice, 6)
+    const invite = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+
+    const res = await request(app).get(`/api/invites/${invite.body.code}`)
+    expect(res.status).toBe(200)
+    expect(res.body.memberCount).toBe(7)
+    expect(res.body.members).toHaveLength(5)
+    expect(res.body.members[0].name).toBe('Alice')
+  })
+
+  it('masks email-shaped names in the preview', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice, {
+      ghostMembers: [{ name: 'dave@example.com' }],
+    })
+    const ghost = trip.people.find((p) => p.name === 'dave@example.com')!
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghost.id })
+
+    const res = await request(app).get(`/api/invites/${invite.body.code}`)
+    expect(res.status).toBe(200)
+    expect(res.body.claimName).toBe('d•••@example.com')
+    // The same ghost in the avatar row is masked too.
+    expect(res.body.members.map((m: { name: string }) => m.name)).toEqual([
+      'Alice',
+      'd•••@example.com',
+    ])
+  })
+
+  it('previews a claim invite with the ghost placeholder name', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+
+    const res = await request(app).get(`/api/invites/${invite.body.code}`)
+    expect(res.body.claimName).toBe('Ghost')
+  })
+
+  it('never exposes ids, emails, or amounts in a preview', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(alice, 1)
+    await alice.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId, ghostIds[0]!]))
+    const invite = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+
+    const res = await request(app).get(`/api/invites/${invite.body.code}`)
+    const body = JSON.stringify(res.body)
+    for (const secret of [trip.id, ownerId, ghostIds[0]!, alice.email, alice.id, '90']) {
+      expect(body).not.toContain(secret)
+    }
   })
 
   it('404s previews of unknown and expired codes identically', async () => {

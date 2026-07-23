@@ -3,7 +3,13 @@ import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { activityItemJson } from '../activity.js'
-import { COVER_GRADIENTS, CURRENCY_CODES, TRIP_STATUSES } from '../constants.js'
+import {
+  CATEGORIES,
+  COVER_GRADIENTS,
+  CURRENCY_CODES,
+  TRIP_STATUSES,
+  dollarsToCents,
+} from '../constants.js'
 import { db } from '../db/index.js'
 import {
   activityLog,
@@ -19,10 +25,12 @@ import { ApiError, validationError } from '../errors.js'
 import { currentTripMember, currentUser, withTripMember } from '../auth/middleware.js'
 import { loadTripJson, loadTripSummariesJson, loadUserTripsJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
+import { RECEIPT_URL_PREFIX, receiptUpload } from '../storage.js'
 import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { parseLimit } from './activity.js'
 import { chargesRouter } from './charges.js'
+import { commentsRouter, expenseCommentsRouter } from './comments.js'
 import { expensesRouter } from './expenses.js'
 import { settlementsRouter } from './settlements.js'
 import { friendIdsOf } from './friends.js'
@@ -38,6 +46,25 @@ const currencyCodeSchema = z
 /** Members addable at creation time; the creator's own row makes up the 50th. */
 const MAX_INITIAL_MEMBERS = 49
 
+// A guardrail well above any real trip, so a fat-fingered amount 400s.
+const budgetSchema = z
+  .number({ invalid_type_error: 'Budget must be a number' })
+  .finite('Budget must be a number')
+  .positive('Budget must be greater than zero')
+  .max(1_000_000_000, 'Budget is too large')
+const categoryBudgetsSchema = z.record(z.enum(CATEGORIES), budgetSchema)
+
+/** Dollars → stored { category: cents }; drops non-positive caps, null if empty. */
+function categoryBudgetCents(
+  caps: Partial<Record<string, number>>,
+): Record<string, number> | null {
+  const out: Record<string, number> = {}
+  for (const [category, dollars] of Object.entries(caps)) {
+    if (dollars && dollars > 0) out[category] = dollarsToCents(dollars)
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 const createTripSchema = z.object({
   name: tripNameSchema,
   location: z.string().trim().max(200).optional(),
@@ -46,6 +73,8 @@ const createTripSchema = z.object({
   status: z.enum(TRIP_STATUSES).optional(),
   cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }).optional(),
   currencyCode: currencyCodeSchema.optional(),
+  budget: budgetSchema.optional(),
+  categoryBudgets: categoryBudgetsSchema.optional(),
   ghostMembers: z
     .array(z.object({ name: nameSchema, color: colorSchema.optional() }))
     .max(MAX_INITIAL_MEMBERS)
@@ -63,6 +92,9 @@ const patchTripSchema = z
     status: z.enum(TRIP_STATUSES),
     cover: z.enum(COVER_GRADIENTS, { message: 'Unknown cover' }),
     currencyCode: currencyCodeSchema,
+    // Nullable to clear the budget; categoryBudgets replaces the whole map.
+    budget: budgetSchema.nullable(),
+    categoryBudgets: categoryBudgetsSchema,
   })
   .partial()
   .refine((body) => Object.keys(body).length > 0, {
@@ -125,6 +157,10 @@ tripsRouter.post('/', async (req, res) => {
           ? COVER_GRADIENTS.indexOf(body.cover)
           : tripCount % COVER_GRADIENTS.length,
         ...(body.currencyCode ? { currencyCode: body.currencyCode } : {}),
+        budgetCents: body.budget ? dollarsToCents(body.budget) : null,
+        categoryBudgets: body.categoryBudgets
+          ? categoryBudgetCents(body.categoryBudgets)
+          : null,
         createdBy: user.id,
       })
       .returning()
@@ -236,6 +272,12 @@ tripRouter.patch('/', async (req, res) => {
       ...(body.status !== undefined ? { status: body.status } : {}),
       ...(body.currencyCode !== undefined ? { currencyCode: body.currencyCode } : {}),
       ...(body.cover !== undefined ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) } : {}),
+      ...(body.budget !== undefined
+        ? { budgetCents: body.budget === null ? null : dollarsToCents(body.budget) }
+        : {}),
+      ...(body.categoryBudgets !== undefined
+        ? { categoryBudgets: categoryBudgetCents(body.categoryBudgets) }
+        : {}),
     })
     .where(eq(trips.id, tripId))
   const updated = await loadTripJson(db, tripId)
@@ -323,8 +365,22 @@ tripRouter.post('/invites', async (req, res) => {
   res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt })
 })
 
+/** Uploads a receipt image and returns its path; membership is enforced by
+    withTripMember above. The path is stored on an expense via the normal
+    expense create/patch routes. */
+tripRouter.post('/receipts', receiptUpload, (req, res) => {
+  if (!req.file) {
+    throw validationError({ file: 'Choose a JPEG, PNG, or WebP image' })
+  }
+  res.status(201).json({ url: `${RECEIPT_URL_PREFIX}${req.file.filename}` })
+})
+
 tripRouter.use('/presence', presenceRouter)
 tripRouter.use('/members', membersRouter)
+// Comment routes before the expenses mount so /expenses/:id/comments resolves
+// to its own router rather than falling through the expense handlers.
+tripRouter.use('/expenses/:expenseId/comments', expenseCommentsRouter)
+tripRouter.use('/comments', commentsRouter)
 tripRouter.use('/expenses', expensesRouter)
 tripRouter.use('/charges', chargesRouter)
 tripRouter.use('/settlements', settlementsRouter)

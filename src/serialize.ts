@@ -4,6 +4,7 @@ import { COVER_GRADIENTS, centsToDollars, currencySymbol } from './constants.js'
 import { db, type Db, type Tx } from './db/index.js'
 import {
   charges,
+  expenseComments,
   expenseParticipants,
   expenses,
   settlements,
@@ -37,6 +38,8 @@ export type ExpenseJson = {
   splitMode: string
   /** Per-member share weights ('shares') or dollars ('exact'); absent for 'equal'. */
   splits?: Record<string, number>
+  /** Path to an uploaded receipt image; absent when there is none. */
+  receiptUrl?: string
 }
 
 /** The per-participant columns needed to serialize an expense's split. */
@@ -64,6 +67,34 @@ export type SettlementJson = {
   amount: number
 }
 
+/** A comment on an expense. Author identity is denormalized at write time. */
+export type CommentJson = {
+  id: string
+  expenseId: string
+  /** Author's trip-member id; null if they were later removed from the trip. */
+  authorMemberId: string | null
+  /** Author's account id; null if the account was deleted. Used for the
+      author-or-owner delete check on the client. */
+  authorUserId: string | null
+  authorName: string
+  authorColor: number
+  body: string
+  createdAt: string
+}
+
+export function commentJson(row: typeof expenseComments.$inferSelect): CommentJson {
+  return {
+    id: row.id,
+    expenseId: row.expenseId,
+    authorMemberId: row.authorMemberId,
+    authorUserId: row.authorUserId,
+    authorName: row.authorName,
+    authorColor: row.authorColor,
+    body: row.body,
+    createdAt: row.createdAt.toISOString(),
+  }
+}
+
 export type TripJson = {
   id: string
   name: string
@@ -74,6 +105,10 @@ export type TripJson = {
   status: string
   currency: string
   currencyCode: string
+  /** Overall spending target in dollars; null = no budget. */
+  budget: number | null
+  /** Per-category caps in dollars; omitted when none are set. */
+  categoryBudgets?: Record<string, number>
   /** ISO timestamp, bumped by any mutation to the trip or its children;
       clients echo it back as ?since= to poll cheaply. */
   updatedAt: string
@@ -119,7 +154,15 @@ export function expenseJson(
     participants: participants.map((p) => p.memberId),
     splitMode: row.splitMode,
     ...(splits ? { splits } : {}),
+    ...(row.receiptUrl ? { receiptUrl: row.receiptUrl } : {}),
   }
+}
+
+/** Converts a stored { category: cents } map to dollars for the API. */
+function categoryBudgetsToDollars(caps: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(caps).map(([category, cents]) => [category, centsToDollars(cents)]),
+  )
 }
 
 export function chargeJson(row: typeof charges.$inferSelect): ChargeJson {
@@ -202,6 +245,10 @@ export async function loadTripsJson(dbx: Db | Tx, tripIds: string[]): Promise<Tr
     status: trip.status,
     currency: currencySymbol(trip.currencyCode),
     currencyCode: trip.currencyCode,
+    budget: trip.budgetCents === null ? null : centsToDollars(trip.budgetCents),
+    ...(trip.categoryBudgets && Object.keys(trip.categoryBudgets).length > 0
+      ? { categoryBudgets: categoryBudgetsToDollars(trip.categoryBudgets) }
+      : {}),
     updatedAt: trip.updatedAt.toISOString(),
     people: memberRows
       .filter((m) => m.tripId === trip.id)

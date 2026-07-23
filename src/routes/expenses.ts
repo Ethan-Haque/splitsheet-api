@@ -31,6 +31,13 @@ const expenseBodySchema = z.object({
   splitMode: z.enum(SPLIT_MODES).optional(),
   // Per-participant share weights ('shares') or dollars ('exact').
   splits: z.record(z.string().uuid('Unknown member'), z.number()).optional(),
+  // A path minted by POST /receipts; null clears it. Restricted so a client
+  // can't stash an arbitrary URL in the field.
+  receiptUrl: z
+    .string()
+    .regex(/^\/uploads\/receipts\/[A-Za-z0-9._-]+$/, 'Invalid receipt')
+    .nullable()
+    .optional(),
 })
 
 type ExpenseBody = z.infer<typeof expenseBodySchema>
@@ -133,6 +140,7 @@ async function insertExpense(
       paidBy: body.paidBy,
       amountCents,
       splitMode,
+      receiptUrl: body.receiptUrl ?? null,
     })
     .returning()
   await tx
@@ -280,6 +288,7 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
         ...(body.description !== undefined ? { description: body.description } : {}),
         ...(body.category !== undefined ? { category: body.category } : {}),
         ...(body.paidBy !== undefined ? { paidBy: body.paidBy } : {}),
+        ...(body.receiptUrl !== undefined ? { receiptUrl: body.receiptUrl } : {}),
         amountCents: effectiveAmountCents,
         splitMode: effectiveMode,
       })

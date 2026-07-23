@@ -37,6 +37,7 @@ describe('trips', () => {
         'status',
         'currency',
         'currencyCode',
+        'budget',
         'updatedAt',
         'people',
         'expenses',
@@ -146,6 +147,38 @@ describe('trips', () => {
 
     const bad = await user.agent.patch(`/api/trips/${trip.id}`).send({ currencyCode: 'ZZZ' })
     expect(bad.status).toBe(400)
+  })
+
+  it('round-trips overall and per-category budgets, and clears them', async () => {
+    const user = await registerUser()
+    const created = await createTrip(user, {
+      budget: 1500,
+      categoryBudgets: { Lodging: 800, Food: 300 },
+    })
+    expect(created.budget).toBe(1500)
+    expect(created.categoryBudgets).toEqual({ Lodging: 800, Food: 300 })
+
+    // A category cap of 0 is dropped rather than stored.
+    const patched = await user.agent.patch(`/api/trips/${created.id}`).send({
+      budget: 2000,
+      categoryBudgets: { Lodging: 900 },
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.budget).toBe(2000)
+    expect(patched.body.categoryBudgets).toEqual({ Lodging: 900 })
+
+    // Null budget clears it; an empty category map drops the key entirely.
+    const cleared = await user.agent
+      .patch(`/api/trips/${created.id}`)
+      .send({ budget: null, categoryBudgets: {} })
+    expect(cleared.status).toBe(200)
+    expect(cleared.body.budget).toBeNull()
+    expect(cleared.body.categoryBudgets).toBeUndefined()
+
+    const negative = await user.agent
+      .patch(`/api/trips/${created.id}`)
+      .send({ budget: -5 })
+    expect(negative.status).toBe(400)
   })
 
   it('deletes a trip with all its expenses and charges', async () => {

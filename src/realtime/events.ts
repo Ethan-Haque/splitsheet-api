@@ -1,4 +1,11 @@
-import type { ChargeJson, ExpenseJson, PersonJson, SettlementJson, TripJson } from '../serialize.js'
+import type {
+  ChargeJson,
+  CommentJson,
+  ExpenseJson,
+  PersonJson,
+  SettlementJson,
+  TripJson,
+} from '../serialize.js'
 
 /**
  * Events pushed to clients over GET /api/events (SSE). Payloads reuse the
@@ -36,6 +43,14 @@ export type ServerEvent =
   | { type: 'charge:delete'; tripId: string; origin: string | null; chargeId: string }
   | { type: 'settlement:upsert'; tripId: string; origin: string | null; settlement: SettlementJson }
   | { type: 'settlement:delete'; tripId: string; origin: string | null; settlementId: string }
+  | { type: 'comment:upsert'; tripId: string; origin: string | null; comment: CommentJson }
+  | {
+      type: 'comment:delete'
+      tripId: string
+      origin: string | null
+      expenseId: string
+      commentId: string
+    }
   | { type: 'member:upsert'; tripId: string; origin: string | null; person: PersonJson }
   | {
       type: 'member:delete'

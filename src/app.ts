@@ -40,6 +40,13 @@ export function buildApp(): express.Express {
   app.use('/api/friends', requireUser, friendsRouter)
   app.use('/api/activity', requireUser, activityRouter)
 
+  // Receipt images. Filenames are random UUIDs, so the URL is the access
+  // token; immutable + long cache since a given file never changes.
+  app.use(
+    '/uploads',
+    express.static(config.uploadsDir, { index: false, immutable: true, maxAge: '1y' }),
+  )
+
   app.use(errorHandler)
   return app
 }

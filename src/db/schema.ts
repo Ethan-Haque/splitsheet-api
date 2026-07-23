@@ -100,12 +100,22 @@ export const trips = pgTable(
     currencyCode: text('currency_code').notNull().default('USD'),
     status: tripStatusEnum('status').notNull().default('upcoming'),
     coverIndex: smallint('cover_index').notNull().default(0),
+    // Overall spending target in cents; null = no budget set.
+    budgetCents: integer('budget_cents'),
+    // Optional per-category caps as { category: cents }; null = none.
+    categoryBudgets: jsonb('category_budgets').$type<Record<string, number>>(),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     ...timestamps,
   },
-  (t) => [check('trips_cover_index_range', sql`${t.coverIndex} BETWEEN 0 AND 5`)],
+  (t) => [
+    check('trips_cover_index_range', sql`${t.coverIndex} BETWEEN 0 AND 5`),
+    check(
+      'trips_budget_cents_positive',
+      sql`${t.budgetCents} IS NULL OR ${t.budgetCents} > 0`,
+    ),
+  ],
 )
 
 export const tripMembers = pgTable(
@@ -151,6 +161,8 @@ export const expenses = pgTable(
       .references(() => tripMembers.id, { onDelete: 'restrict' }),
     amountCents: integer('amount_cents').notNull(),
     splitMode: splitModeEnum('split_mode').notNull().default('equal'),
+    // Path to an uploaded receipt image (/uploads/receipts/…); null if none.
+    receiptUrl: text('receipt_url'),
     ...timestamps,
   },
   (t) => [
@@ -268,6 +280,39 @@ export const activityLog = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('activity_log_trip_created_idx').on(t.tripId, t.createdAt)],
+)
+
+/**
+ * Comments on an expense. Author identity is denormalized (name, color) like
+ * the activity log, so a thread still renders after the author's member row or
+ * account is removed. `authorUserId` is kept as a loose pointer for the
+ * author-or-owner delete check. Comments are deliberately separate from the
+ * money model — they never enter balance or settlement math.
+ */
+export const expenseComments = pgTable(
+  'expense_comments',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    expenseId: uuid('expense_id')
+      .notNull()
+      .references(() => expenses.id, { onDelete: 'cascade' }),
+    authorMemberId: uuid('author_member_id').references(() => tripMembers.id, {
+      onDelete: 'set null',
+    }),
+    authorUserId: uuid('author_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    authorName: text('author_name').notNull(),
+    authorColor: smallint('author_color').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('expense_comments_expense_created_idx').on(t.expenseId, t.createdAt)],
 )
 
 export const tripInvites = pgTable(
