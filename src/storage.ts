@@ -8,7 +8,19 @@ import { ApiError } from './errors.js'
 
 /** Receipt images live under uploadsDir/receipts, served at /uploads/receipts. */
 export const receiptsDir = path.join(config.uploadsDir, 'receipts')
-mkdirSync(receiptsDir, { recursive: true })
+
+// Created up front so an unwritable path fails at boot rather than on the
+// first upload. A container that runs as a non-root user needs this path to
+// already be writable — see the mkdir/chown in the Dockerfile.
+try {
+  mkdirSync(receiptsDir, { recursive: true })
+} catch (err) {
+  throw new Error(
+    `Cannot create the receipts directory at ${receiptsDir}. ` +
+      `Set UPLOADS_DIR to a writable path (or mount a volume there).`,
+    { cause: err },
+  )
+}
 
 /** The path segment a stored receipt is reachable at, relative to the API origin. */
 export const RECEIPT_URL_PREFIX = '/uploads/receipts/'
@@ -43,8 +55,7 @@ export function receiptUpload(req: Request, res: Response, next: NextFunction): 
   upload.single('file')(req, res, (err: unknown) => {
     if (!err) return next()
     if (err instanceof multer.MulterError) {
-      const message =
-        err.code === 'LIMIT_FILE_SIZE' ? 'Image is too large' : 'Upload failed'
+      const message = err.code === 'LIMIT_FILE_SIZE' ? 'Image is too large' : 'Upload failed'
       return next(new ApiError(400, message, { file: message }))
     }
     next(err)

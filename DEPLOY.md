@@ -27,10 +27,15 @@ container exits non-zero and Coolify keeps the previous deployment running.
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).
 
-   Receipt uploads are written to `UPLOADS_DIR` (defaults to `uploads/` under
-   the app dir) and served at `/uploads`. Mount a **persistent volume** there so
-   images survive redeploys; set `UPLOADS_DIR` to the mount path and optionally
-   `MAX_RECEIPT_BYTES` (defaults to 5 MB).
+   Receipt uploads are written to `UPLOADS_DIR` (defaults to `/app/uploads`,
+   which the image creates and owns) and served at `/uploads`. That default is
+   **inside the container and ephemeral** — mount a persistent volume at
+   `/app/uploads` so images survive redeploys, or point `UPLOADS_DIR` at your
+   own mount path. `MAX_RECEIPT_BYTES` defaults to 5 MB.
+
+   If you set `UPLOADS_DIR` to a path the `node` user cannot write, the process
+   exits at startup with a message naming the directory — deliberately, so a
+   broken mount fails the deploy instead of surfacing on someone's first upload.
 
 5. **Port**: `4000`.
 6. **Health check**: HTTP GET **`/api/health`** on port 4000 (it verifies DB
@@ -41,6 +46,10 @@ container exits non-zero and Coolify keeps the previous deployment running.
 
 - `trust proxy` is already enabled in the app, so `Secure` cookies work behind
   Coolify's TLS-terminating proxy.
+- Redeploys are graceful: the container handles `SIGTERM` by closing the SSE
+  streams, letting in-flight requests finish, and releasing the pool, so a
+  rolling restart drops neither a request nor a write. It exits in well under a
+  second rather than waiting out Docker's 10s kill timer.
 - The image runs `node dist/index.js` from `/app`; the `drizzle/` folder is copied
   into the image because startup migrations read the SQL files from there.
 - Seeding (`npm run db:seed`) is a dev-only script and is not included in the image.
