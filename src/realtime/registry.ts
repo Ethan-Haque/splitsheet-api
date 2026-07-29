@@ -2,6 +2,7 @@ import type { Request, Response } from 'express'
 import { and, eq, isNotNull } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import { tripMembers } from '../db/schema.js'
+import { logger } from '../middleware/logging.js'
 import type { ServerEvent } from './events.js'
 
 /**
@@ -55,6 +56,24 @@ export function isLatestConnection(conn: Connection): boolean {
   return latestByClient.get(conn.clientId) === conn
 }
 
+/**
+ * Ends every open stream. Called on shutdown: `server.close()` waits for open
+ * connections to finish, and an SSE stream never finishes on its own, so
+ * without this the process would hang until it was killed.
+ */
+export function closeAllConnections(): number {
+  let closed = 0
+  for (const set of connectionsByUser.values()) {
+    for (const conn of set) {
+      conn.res.end()
+      closed++
+    }
+  }
+  connectionsByUser.clear()
+  latestByClient.clear()
+  return closed
+}
+
 export function writeEvent(res: Response, event: ServerEvent): void {
   res.write(`data: ${JSON.stringify(event)}\n\n`)
 }
@@ -81,7 +100,7 @@ export async function publishToTrip(tripId: string, event: ServerEvent): Promise
       if (member.userId) sendToUser(member.userId, event)
     }
   } catch (err) {
-    console.error('Failed to publish realtime event', err)
+    logger.error({ err, tripId, event: event.type }, 'Failed to publish realtime event')
   }
 }
 
