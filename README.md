@@ -4,6 +4,19 @@ Backend for **SplitSheet**, a trip expense splitter: **Node.js + TypeScript + Ex
 
 API responses match the frontend's existing TypeScript types (`lib/expense-data.ts`, `lib/trips-data.ts`) exactly: amounts as float dollars, dates as `yyyy-mm-dd` strings, trip `cover` as the Tailwind gradient class string, and `currency` as a display symbol (`'$'`). Balances and the suggested settle-up plan remain client-side computations — the backend stores raw trips, members, expenses, charges, and recorded settlement payments.
 
+## Features
+
+- **Shared trips** with per-trip members, an owner role, and copy-paste invite codes.
+- **Ghost members** — people on a trip without an account. An invite can target one, so when they sign up their whole expense history attaches to the new account.
+- **Three split modes**: equal, integer share weights, and exact per-person amounts that must reconcile to the total to the cent. The payer need not be a participant.
+- **Charges and settlements** — one-off "you owe me" lines, and recorded payments that close a balance out.
+- **Budgets**: an overall trip cap plus optional per-category caps.
+- **Receipt images** attached to an expense, uploaded through a validating endpoint.
+- **Comment threads** on individual expenses, deliberately outside the money model.
+- **Live collaboration over SSE**: every mutation fans out to the trip's other members, with presence showing who is viewing and which field they are editing.
+- **Activity feed** written inside each mutation's transaction, so it can never disagree with the data.
+- **Bulk import** of expenses in one all-or-nothing transaction, for CSV confirmation flows.
+
 ## Setup
 
 Prerequisites: Node 20+, Docker.
@@ -37,8 +50,9 @@ The frontend is expected on `http://localhost:3000` (`CORS_ORIGIN`).
 - `src/app.ts` — Express app factory (exported for tests); `src/index.ts` boots it.
 - `src/db/schema.ts` — Drizzle schema; migrations in `drizzle/`. UUID PKs, timestamptz `created_at`/`updated_at`, snake_case.
 - `src/auth/` — argon2 password hashing; DB-backed sessions (random 256-bit token, only its SHA-256 stored) in an `httpOnly` + `SameSite=Lax` cookie with a sliding 30-day expiry; `requireUser` and `requireTripMember` guards.
-- `src/routes/` — trips, members, expenses, charges, settlements, invites, friends, activity; every body validated with zod (400s carry field-level errors as `{ error, fields }`).
-- `src/serialize.ts` — DB rows → frontend `Trip` JSON. **Money is stored as integer cents** and converted to/from float dollars at the API boundary; the DB stores an ISO currency code (`USD`) and serves the symbol.
+- `src/routes/` — trips, members, expenses, charges, settlements, comments, invites, friends, activity; every body validated with zod (400s carry field-level errors as `{ error, fields }`).
+- `src/serialize.ts` — DB rows → frontend `Trip` JSON. **Money is stored as integer cents** and converted to/from float dollars at the API boundary; the DB stores an ISO currency code (`USD`) and serves the symbol. Budgets follow the same rule.
+- `src/storage.ts` — multer receipt uploads. Stored filenames are random UUIDs with the extension derived from an allowlisted mimetype (JPEG/PNG/WebP, 5 MB default). Files are served straight from `/uploads`, so **the URL is the capability** — there is no per-file authorization check, and an unguessable name is what keeps a receipt private. Good enough for receipt images; anything more sensitive would need the files behind a signed URL or an authorizing route.
 - `src/realtime/` — one SSE stream per client (`registry.ts` fans events out to a trip's members, `events.ts` defines the wire types, `presence.ts` tracks who is viewing and editing, `router.ts` serves the stream). Every mutation publishes an event tagged with the originating client so that tab can drop its own echo.
 - `src/activity.ts` — append-only activity log written inside each mutation's transaction, so the feed can never disagree with the data.
 
@@ -48,6 +62,8 @@ The frontend is expected on `http://localhost:3000` (`CORS_ORIGIN`).
 - Invites: `POST /api/trips/:tripId/invites` returns a copy-paste join code (no email sending). If the invite carries `claimMemberId`, the accepting user claims that ghost row, so its expense history attaches to their account.
 - Expenses carry `splitMode: 'equal' | 'shares' | 'exact'` with optional per-participant `splits` (integer share weights, or exact dollars that must sum to the total — validated in `src/routes/expenses.ts`). The payer is credited the full amount and need not be a participant, mirroring the frontend's `computeBalances`.
 - Friendships are mutual and immediate (befriend by email, no request/accept step); friends can be added to trips as account-linked members.
+- Budgets are stored in cents like every other amount: `budget_cents` plus a `category_budgets` JSONB map. `PATCH` accepts `budget: null` to clear it; `categoryBudgets` replaces the whole map rather than merging.
+- Comments denormalize their author's name and color at write time, so a thread still renders after the author leaves the trip or deletes their account. They carry no amount and never enter balance math — posting one deliberately does not bump the trip's `updatedAt`.
 - Non-members receive **404** (never 403) on trip-scoped routes so trip existence doesn't leak.
 
 ## API
@@ -61,12 +77,16 @@ POST   /api/auth/logout
 GET    /api/auth/me
 
 GET    /api/trips                    → Trip[] (people/expenses/charges/settlements embedded)
+                                     ?view=summary → slim dashboard rows instead: trip
+                                     metadata + {total, entries, myMemberId, myBalance}
 POST   /api/trips                    {name, location?, startDate?, endDate?, status?,
-                                      cover?, currencyCode?, ghostMembers?: [{name, color?}],
+                                      cover?, currencyCode?, budget?, categoryBudgets?,
+                                      ghostMembers?: [{name, color?}],
                                       memberUserIds?: string[] (friends, added as linked members)}
 GET    /api/trips/:id                one hydrated Trip; ?since=<updatedAt> returns
                                      {unchanged: true, updatedAt} when nothing changed
-PATCH  /api/trips/:id                any of name/location/startDate/endDate/status/cover/currencyCode
+PATCH  /api/trips/:id                any of name/location/startDate/endDate/status/cover/
+                                     currencyCode/budget (null clears)/categoryBudgets
 DELETE /api/trips/:id                owner only (403 otherwise)
 
 POST   /api/trips/:id/members        {name, color?} → ghost member, or {userId, color?} → linked friend
@@ -86,11 +106,23 @@ POST   /api/trips/:id/settlements    {from, to, date, note?, amount} — a recor
 PATCH  /api/trips/:id/settlements/:sid  partial edit
 DELETE /api/trips/:id/settlements/:sid
 
+GET    /api/trips/:id/expenses/:eid/comments   → Comment[], oldest first
+POST   /api/trips/:id/expenses/:eid/comments   {body} (≤2000 chars)
+GET    /api/trips/:id/comments/counts          → {counts: {expenseId: n}} to seed badges
+DELETE /api/trips/:id/comments/:cid            author or trip owner only (403 otherwise)
+
+POST   /api/trips/:id/receipts       multipart {file} → {url}. JPEG/PNG/WebP, 5 MB.
+                                     The returned path is the only value an expense's
+                                     receiptUrl will accept.
+
 GET    /api/trips/:id/activity       → {items} for this trip, newest first (?limit=, ≤200)
 POST   /api/trips/:id/presence       {clientId, viewing, editing} — heartbeat; 204
 
 POST   /api/trips/:id/invites        {expiresInDays?, claimMemberId?} → {code, expiresAt}
-GET    /api/invites/:code            public preview → {tripName, expiresAt}
+GET    /api/invites/:code            public preview card: {tripName, location, startDate,
+                                     endDate, status, cover, memberCount, members (first 5,
+                                     names masked), invitedBy, claimName, expiresAt}.
+                                     No trip id, no amounts, no emails or account ids.
 POST   /api/invites/:code/accept     joins (or claims the targeted ghost); returns the Trip
 
 GET    /api/friends                  → Friend[]
@@ -105,13 +137,15 @@ GET    /api/health
 
 ### Realtime
 
-`GET /api/events` is a Server-Sent Events stream, opened once per tab with a caller-generated `clientId`. Every mutation fans out to the other members of that trip as a typed event (`expense:upsert`, `charge:delete`, `trip:snapshot`, `presence`, …; see `src/realtime/events.ts`). Events carry the `origin` client id so the tab that made the change ignores its own echo and keeps its optimistic update.
+`GET /api/events` is a Server-Sent Events stream, opened once per tab with a caller-generated `clientId`. Every mutation fans out to the other members of that trip as a typed event (`expense:upsert`, `charge:delete`, `comment:upsert`, `trip:snapshot`, `presence`, …; see `src/realtime/events.ts`). Events carry the `origin` client id so the tab that made the change ignores its own echo and keeps its optimistic update.
 
 Presence is separate and deliberately ephemeral: clients POST a heartbeat to `/api/trips/:id/presence` with what they are viewing or editing, and the server broadcasts the trip's viewer list. It lives in memory and is cleared when the stream closes, so a crashed tab disappears on its own.
 
 ## Hardening
 
-- **Rate limiting** (`src/middleware/rate-limit.ts`): per-IP limits on `POST /api/auth/login` (10 per 15 min) and `POST /api/auth/register` (5 per hour), returning the same `{ error }` shape as every other error. Counts are in-memory — enough for a single container; a second replica would need a shared store. Disabled under tests.
+- **Rate limiting** (`src/middleware/rate-limit.ts`): per-IP limits on `POST /api/auth/login` (10 per 15 min) and `POST /api/auth/register` (5 per hour). `POST /api/friends` and `/api/friends/lookup` share a per-account budget (30 per 15 min): both necessarily confirm whether an email has an account, which is fine one lookup at a time and not fine at scraping speed, so the rate is what gets bounded. All return the same `{ error }` shape as every other error. Counts are in-memory — enough for a single container; a second replica would need a shared store. Disabled under tests.
+- **Uploads** (`src/storage.ts`): receipts are capped at 5 MB (`MAX_RECEIPT_BYTES`) and restricted to JPEG/PNG/WebP; a rejected type or an oversized file becomes a field-level 400 rather than a 500. Stored names are random UUIDs and the static mount sends `X-Content-Type-Options: nosniff`, since the extension is trusted from the mimetype but the bytes are never inspected.
+- **Graceful shutdown** (`src/index.ts`): `SIGTERM`/`SIGINT` stops accepting, ends every open SSE stream, waits for in-flight requests, then closes the pg pool — with a 10s force-exit backstop. Draining the streams is what makes this terminate at all: `server.close()` waits on open connections, and an event stream never closes on its own.
 - **Request logging** (`src/middleware/logging.ts`): one structured JSON line per request via pino-http, with cookie headers redacted and `/api/health` ignored. Verbosity via `LOG_LEVEL` (default `info`); 4xx log as `warn`, 5xx as `error`.
 - **Login timing** (`src/auth/passwords.ts`): an unknown email still pays for one argon2 verification against a throwaway hash, so response timing doesn't reveal which addresses have accounts. Registration is uniform for the same reason — a taken email and a malformed one both return the same 400.
 - **CI** (`.github/workflows/ci.yml`): every push/PR lints, checks formatting, builds, and runs the vitest + supertest suite against a Postgres 16 service container.
