@@ -44,7 +44,15 @@ export function buildApp(): express.Express {
   // token; immutable + long cache since a given file never changes.
   app.use(
     '/uploads',
-    express.static(config.uploadsDir, { index: false, immutable: true, maxAge: '1y' }),
+    express.static(config.uploadsDir, {
+      index: false,
+      immutable: true,
+      maxAge: '1y',
+      // The extension comes from an allowlisted mimetype, but the bytes are
+      // never inspected — so pin the declared type and stop browsers from
+      // sniffing a .png full of markup into something executable.
+      setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+    }),
   )
 
   app.use(errorHandler)

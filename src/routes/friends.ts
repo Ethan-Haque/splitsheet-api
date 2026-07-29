@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { db, type Db, type Tx } from '../db/index.js'
 import { friendships, users } from '../db/schema.js'
 import { isUniqueViolation, notFound, validationError } from '../errors.js'
+import { friendLookupLimiter } from '../middleware/rate-limit.js'
 import { currentUser, uuidOr404 } from '../auth/middleware.js'
 
 const addFriendSchema = z.object({
@@ -47,7 +48,7 @@ friendsRouter.get('/', async (req, res) => {
  * separate read so the frontend can branch (link vs. invite) without
  * interpreting the add-friend validation error.
  */
-friendsRouter.post('/lookup', async (req, res) => {
+friendsRouter.post('/lookup', friendLookupLimiter, async (req, res) => {
   const body = addFriendSchema.parse(req.body)
   const [user] = await db
     .select({ id: users.id, email: users.email, displayName: users.displayName })
@@ -62,7 +63,7 @@ friendsRouter.post('/lookup', async (req, res) => {
  * that's accepted here (unlike anonymous registration) because add-by-email
  * is unusable without it and the endpoint requires a signed-in session.
  */
-friendsRouter.post('/', async (req, res) => {
+friendsRouter.post('/', friendLookupLimiter, async (req, res) => {
   const me = currentUser(req)
   const body = addFriendSchema.parse(req.body)
 
