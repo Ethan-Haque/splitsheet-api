@@ -111,10 +111,7 @@ export const trips = pgTable(
   },
   (t) => [
     check('trips_cover_index_range', sql`${t.coverIndex} BETWEEN 0 AND 5`),
-    check(
-      'trips_budget_cents_positive',
-      sql`${t.budgetCents} IS NULL OR ${t.budgetCents} > 0`,
-    ),
+    check('trips_budget_cents_positive', sql`${t.budgetCents} IS NULL OR ${t.budgetCents} > 0`),
   ],
 )
 

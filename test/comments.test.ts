@@ -6,14 +6,14 @@ import {
   registerUser,
   validExpense,
 } from './helpers.js'
-import type { CommentJson, TripJson } from '../src/serialize.js'
+import type { CommentJson } from '../src/serialize.js'
 
 /** Owner A plus member B (a befriended account), sharing one expense. */
 async function tripWithTwoMembers() {
   const owner = await registerUser('Owner')
   const member = await registerUser('Member')
   await makeFriends(owner, member)
-  const trip = (await createTrip(owner, { memberUserIds: [member.id] })) as TripJson
+  const trip = await createTrip(owner, { memberUserIds: [member.id] })
   const ownerMember = trip.people.find((p) => p.userId === owner.id)!
   const memberRow = trip.people.find((p) => p.userId === member.id)!
   const expense = await owner.agent

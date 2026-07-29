@@ -55,9 +55,7 @@ const budgetSchema = z
 const categoryBudgetsSchema = z.record(z.enum(CATEGORIES), budgetSchema)
 
 /** Dollars → stored { category: cents }; drops non-positive caps, null if empty. */
-function categoryBudgetCents(
-  caps: Partial<Record<string, number>>,
-): Record<string, number> | null {
+function categoryBudgetCents(caps: Partial<Record<string, number>>): Record<string, number> | null {
   const out: Record<string, number> = {}
   for (const [category, dollars] of Object.entries(caps)) {
     if (dollars && dollars > 0) out[category] = dollarsToCents(dollars)
@@ -158,9 +156,7 @@ tripsRouter.post('/', async (req, res) => {
           : tripCount % COVER_GRADIENTS.length,
         ...(body.currencyCode ? { currencyCode: body.currencyCode } : {}),
         budgetCents: body.budget ? dollarsToCents(body.budget) : null,
-        categoryBudgets: body.categoryBudgets
-          ? categoryBudgetCents(body.categoryBudgets)
-          : null,
+        categoryBudgets: body.categoryBudgets ? categoryBudgetCents(body.categoryBudgets) : null,
         createdBy: user.id,
       })
       .returning()

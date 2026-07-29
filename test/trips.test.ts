@@ -175,9 +175,7 @@ describe('trips', () => {
     expect(cleared.body.budget).toBeNull()
     expect(cleared.body.categoryBudgets).toBeUndefined()
 
-    const negative = await user.agent
-      .patch(`/api/trips/${created.id}`)
-      .send({ budget: -5 })
+    const negative = await user.agent.patch(`/api/trips/${created.id}`).send({ budget: -5 })
     expect(negative.status).toBe(400)
   })
 
