@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler } from 'express'
 import { ZodError } from 'zod'
+import { logger } from './middleware/logging.js'
 
 /** Operational error with an HTTP status and optional field-level details. */
 export class ApiError extends Error {
@@ -30,7 +31,7 @@ export function isUniqueViolation(err: unknown): boolean {
   return false
 }
 
-export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof ApiError) {
     res
       .status(err.status)
@@ -51,6 +52,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(400).json({ error: 'Invalid JSON body' })
     return
   }
-  console.error(err)
+  // Unexpected: log the whole error against the request that caused it. The
+  // response stays opaque so internals never reach the client.
+  ;(req.log ?? logger).error({ err }, 'Unhandled error')
   res.status(500).json({ error: 'Internal server error' })
 }

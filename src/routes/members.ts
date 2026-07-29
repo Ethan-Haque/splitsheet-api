@@ -135,7 +135,7 @@ membersRouter.post('/', async (req, res) => {
           trip,
         })
       })
-      .catch((err) => console.error('Failed to send trip snapshot', err))
+      .catch((err: unknown) => req.log.error({ err, tripId }, 'Failed to send trip snapshot'))
   }
   res.status(201).json(person)
 })

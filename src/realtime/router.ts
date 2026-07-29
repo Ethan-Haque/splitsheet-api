@@ -66,8 +66,8 @@ eventsRouter.get('/', (req, res) => {
   writeEvent(res, { type: 'hello', clientId })
   // Best-effort, like every other broadcast: a failed snapshot must not break
   // the stream, and the client's next heartbeat heals the gap regardless.
-  void sendInitialPresence(res, user.id).catch((err) => {
-    console.error('Failed to send initial presence', err)
+  void sendInitialPresence(res, user.id).catch((err: unknown) => {
+    req.log.error({ err }, 'Failed to send initial presence')
   })
 
   const ping = setInterval(() => res.write(': ping\n\n'), PING_INTERVAL_MS)
