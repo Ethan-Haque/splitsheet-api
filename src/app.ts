@@ -23,8 +23,10 @@ export function buildApp(): express.Express {
   // First so every request is logged, CORS preflights and 4xx included.
   app.use(httpLogger)
 
-  // Exact origin + credentials: the session cookie crosses origins in dev
-  // (frontend on :3000, API on :4000), which `origin: '*'` cannot support.
+  // Exact origins + credentials: the session cookie crosses origins in dev
+  // (frontends on :3000 and :4200, API on :4000), which `origin: '*'` cannot
+  // support. `cors` matches the request origin against the allowlist and
+  // echoes back the one that matched.
   app.use(cors({ origin: config.corsOrigin, credentials: true }))
   app.use(express.json())
   app.use(cookieParser())

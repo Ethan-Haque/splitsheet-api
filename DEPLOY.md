@@ -21,7 +21,7 @@ container exits non-zero and Coolify keeps the previous deployment running.
    | --------------- | ------------------------------------------------------------- |
    | `DATABASE_URL`  | internal Postgres URL from step 1                             |
    | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)               |
-   | `CORS_ORIGIN`   | `https://app.<your-domain>` (exact origin, no trailing slash) |
+   | `CORS_ORIGIN`   | `https://app.<your-domain>` (exact origins, comma-separated, no trailing slash) |
    | `COOKIE_DOMAIN` | `.<your-domain>`                                              |
 
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override

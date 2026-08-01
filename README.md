@@ -30,7 +30,9 @@ npm run db:seed           # demo data: maya@example.com / demo-password
 npm run dev               # API on http://localhost:4000
 ```
 
-The frontend is expected on `http://localhost:3000` (`CORS_ORIGIN`).
+Frontends are expected on `http://localhost:3000` (Next.js) and
+`http://localhost:4200` (Angular). `CORS_ORIGIN` is a comma-separated allowlist,
+so both can run against this API at once.
 
 ### Scripts
 
@@ -152,7 +154,7 @@ Presence is separate and deliberately ephemeral: clients POST a heartbeat to `/a
 
 ## Production assumptions
 
-Cookie auth requires CORS with an **exact** origin (`CORS_ORIGIN`, never `*`) and `credentials: true`. In production, serve the app and API from sibling subdomains of one site — e.g. `app.example.com` + `api.example.com` — and set `COOKIE_DOMAIN=.example.com` so the `SameSite=Lax` session cookie is first-party for both. The server sets `secure` cookies when `NODE_ENV=production` and trusts one proxy hop for TLS termination.
+Cookie auth requires CORS with **exact** origins (`CORS_ORIGIN`, a comma-separated allowlist, never `*`) and `credentials: true`. In production, serve the app and API from sibling subdomains of one site — e.g. `app.example.com` + `api.example.com` — and set `COOKIE_DOMAIN=.example.com` so the `SameSite=Lax` session cookie is first-party for both. The server sets `secure` cookies when `NODE_ENV=production` and trusts one proxy hop for TLS termination.
 
 That same-site deployment is also what defends against CSRF: `SameSite=Lax` keeps the session cookie off cross-site writes, and the exact-origin CORS policy blocks browser-driven cross-origin calls. Splitting the app and API across genuinely different sites would mean `COOKIE_SAMESITE=none`, which drops that guarantee — such a deployment needs a CSRF token or an `Origin` check added first.
 

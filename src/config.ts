@@ -25,7 +25,13 @@ export const config = {
   isProduction: nodeEnv === 'production',
   isTest,
   port: Number(process.env.PORT ?? 4000),
-  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+  // Comma-separated allowlist. Credentialed requests need an exact origin, so
+  // `*` is not an option and each frontend has to be named — there are two
+  // (Next.js on :3000, Angular on :4200) sharing this API.
+  corsOrigin: (process.env.CORS_ORIGIN ?? 'http://localhost:3000,http://localhost:4200')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   databaseUrl: isTest
     ? required('DATABASE_URL_TEST', process.env.DATABASE_URL_TEST)
     : required('DATABASE_URL', process.env.DATABASE_URL),
