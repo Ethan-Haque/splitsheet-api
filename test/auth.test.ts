@@ -1,6 +1,34 @@
 import request from 'supertest'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { sweepExpiredSessions } from '../src/auth/sessions.js'
+import { db } from '../src/db/index.js'
+import { sessions } from '../src/db/schema.js'
 import { app, registerUser } from './helpers.js'
+
+describe('session sweep', () => {
+  it('deletes expired rows and leaves live ones', async () => {
+    const stale = await registerUser('Stale')
+    const live = await registerUser('Live')
+
+    // Backdate one user's session past its expiry. Nothing deletes it on its
+    // own: that only happens on logout or on presenting the stale token.
+    await db
+      .update(sessions)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(sessions.userId, stale.id))
+
+    const removed = await sweepExpiredSessions()
+    expect(removed).toBe(1)
+
+    // The swept session no longer authenticates, the untouched one still does.
+    expect((await stale.agent.get('/api/auth/me')).status).toBe(401)
+    expect((await live.agent.get('/api/auth/me')).status).toBe(200)
+
+    // Idempotent: a second pass has nothing left to do.
+    expect(await sweepExpiredSessions()).toBe(0)
+  })
+})
 
 describe('auth', () => {
   it('register → me → logout → me round-trip', async () => {

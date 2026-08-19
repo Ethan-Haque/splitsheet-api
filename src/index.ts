@@ -1,4 +1,5 @@
 import { buildApp } from './app.js'
+import { startSessionSweep } from './auth/sessions.js'
 import { config } from './config.js'
 import { pool } from './db/index.js'
 import { runMigrations } from './db/migrate.js'
@@ -14,6 +15,8 @@ try {
 }
 
 const app = buildApp()
+
+startSessionSweep()
 
 const server = app.listen(config.port, () => {
   logger.info({ port: config.port }, 'SplitSheet API listening')

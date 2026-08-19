@@ -1,25 +1,34 @@
 /**
- * The frontend's balance math (lib/expense-data.ts), vendored byte-for-byte so
- * server-computed balances (trip summaries) match what the trip screen shows —
- * including its float equal-split division. Keep in sync with the frontend.
+ * The frontend's balance math (lib/expense-data.ts), vendored so
+ * server-computed balances (trip summaries) match what the trip screen shows.
+ * Keep in sync with the frontend.
  */
+import { round2 } from './constants.js'
 import type { TripJson } from './serialize.js'
 
-export const BALANCE_EPSILON = 0.005
+// Re-exported so callers of the balance math get the rounding that goes with
+// it; `constants.ts` owns the single definition.
+export { round2 }
 
-export function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100
-}
+/**
+ * How far a set of balances may net away from zero before it counts as wrong.
+ * Half a cent, because `shareOf` divides equal splits as floats (see below) and
+ * an amount that does not divide evenly leaves a sub-cent residue behind.
+ */
+export const BALANCE_EPSILON = 0.005
 
 type ExpenseJson = TripJson['expenses'][number]
 
 export function shareOf(expense: ExpenseJson, personId: string): number {
   if (!expense.participants.includes(personId)) return 0
-  if (expense.participants.length === 0) return 0
   if (expense.splitMode === 'exact') return expense.splits?.[personId] ?? 0
   if (expense.splitMode === 'shares') {
     return (sharesSplitCents(expense)[personId] ?? 0) / 100
   }
+  // Deliberately a float divide, not the cent-exact largest-remainder used by
+  // `shares` below: this mirrors the frontend so both agree to the cent after
+  // `round2`. An equal split of an amount that does not divide evenly leaves a
+  // sub-cent residue spread across participants rather than assigned to one.
   return expense.amount / expense.participants.length
 }
 

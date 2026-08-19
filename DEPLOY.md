@@ -17,12 +17,12 @@ container exits non-zero and Coolify keeps the previous deployment running.
 3. **Build Pack**: Dockerfile (the `Dockerfile` at the repo root).
 4. **Environment variables** (runtime):
 
-   | Variable        | Value                                                         |
-   | --------------- | ------------------------------------------------------------- |
-   | `DATABASE_URL`  | internal Postgres URL from step 1                             |
-   | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)               |
+   | Variable        | Value                                                                           |
+   | --------------- | ------------------------------------------------------------------------------- |
+   | `DATABASE_URL`  | internal Postgres URL from step 1                                               |
+   | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)                                 |
    | `CORS_ORIGIN`   | `https://app.<your-domain>` (exact origins, comma-separated, no trailing slash) |
-   | `COOKIE_DOMAIN` | `.<your-domain>`                                              |
+   | `COOKIE_DOMAIN` | `.<your-domain>`                                                                |
 
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).

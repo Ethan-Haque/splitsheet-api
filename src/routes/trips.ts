@@ -25,7 +25,8 @@ import { ApiError, validationError } from '../errors.js'
 import { currentTripMember, currentUser, withTripMember } from '../auth/middleware.js'
 import { loadTripJson, loadTripSummariesJson, loadUserTripsJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
-import { RECEIPT_URL_PREFIX, receiptUpload } from '../storage.js'
+import { RECEIPT_URL_PREFIX, receiptUpload, unlinkReceipts } from '../storage.js'
+import { receiptUploadLimiter } from '../middleware/rate-limit.js'
 import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { parseLimit } from './activity.js'
@@ -300,15 +301,22 @@ tripRouter.delete('/', async (req, res) => {
   ).flatMap((m) => (m.userId ? [m.userId] : []))
   // Ordered deletes: expenses/charges reference members with ON DELETE
   // RESTRICT, so children go before members, members before the trip.
-  await db.transaction(async (tx) => {
+  const receiptUrls = await db.transaction(async (tx) => {
     const tripId = member.tripId
     await tx.delete(charges).where(eq(charges.tripId, tripId))
     await tx.delete(settlements).where(eq(settlements.tripId, tripId))
-    await tx.delete(expenses).where(eq(expenses.tripId, tripId)) // cascades participants
+    // Returning the receipt paths is what makes the files collectable: once
+    // the rows are gone nothing else records where the images live.
+    const deletedExpenses = await tx
+      .delete(expenses)
+      .where(eq(expenses.tripId, tripId))
+      .returning({ receiptUrl: expenses.receiptUrl }) // cascades participants
     await tx.delete(tripInvites).where(eq(tripInvites.tripId, tripId))
     await tx.delete(tripMembers).where(eq(tripMembers.tripId, tripId))
     await tx.delete(trips).where(eq(trips.id, tripId))
+    return deletedExpenses.map((e) => e.receiptUrl)
   })
+  await unlinkReceipts(receiptUrls)
   clearTripPresence(member.tripId)
   for (const userId of linkedUserIds) {
     sendToUser(userId, { type: 'trip:delete', tripId: member.tripId, origin: origin(req) })
@@ -364,7 +372,7 @@ tripRouter.post('/invites', async (req, res) => {
 /** Uploads a receipt image and returns its path; membership is enforced by
     withTripMember above. The path is stored on an expense via the normal
     expense create/patch routes. */
-tripRouter.post('/receipts', receiptUpload, (req, res) => {
+tripRouter.post('/receipts', receiptUploadLimiter, receiptUpload, (req, res) => {
   if (!req.file) {
     throw validationError({ file: 'Choose a JPEG, PNG, or WebP image' })
   }

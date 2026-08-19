@@ -57,6 +57,16 @@ export function isLatestConnection(conn: Connection): boolean {
 }
 
 /**
+ * The user whose stream currently holds this clientId, or null if no stream
+ * does. Presence uses this to refuse a heartbeat naming someone else's client:
+ * clientIds are broadcast in the viewer list, so they are public to a trip and
+ * cannot be treated as proof of identity on their own.
+ */
+export function clientOwner(clientId: string): string | null {
+  return latestByClient.get(clientId)?.userId ?? null
+}
+
+/**
  * Ends every open stream. Called on shutdown: `server.close()` waits for open
  * connections to finish, and an SSE stream never finishes on its own, so
  * without this the process would hang until it was killed.

@@ -43,3 +43,15 @@ jobs:
       - run: npm test
         env:
           DATABASE_URL_TEST: postgres://postgres:postgres@localhost:5432/splitsheet_test
+
+  # The Dockerfile is what actually ships, so build it on every change rather
+  # than finding out at deploy time. No push: this only proves it builds.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false

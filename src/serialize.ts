@@ -286,9 +286,17 @@ export async function loadUserTripsJson(userId: string): Promise<TripJson[]> {
 }
 
 /**
- * Slim dashboard summaries for all the user's trips. Hydrates fully
- * server-side and runs the vendored frontend balance math, so `myBalance`
- * matches the trip screen to the cent while the payload stays small.
+ * Slim dashboard summaries for all the user's trips.
+ *
+ * The response is small, but the work behind it is not: this hydrates every
+ * expense, participant, charge, and settlement across every trip the user
+ * belongs to, then discards them to return three numbers per trip. That is the
+ * price of running the vendored frontend balance math server-side, which is
+ * what makes `myBalance` match the trip screen to the cent.
+ *
+ * It is bounded by one user's own data and fine at the scale this deploys at.
+ * If a user ever accumulates enough trips or expenses for it to hurt, replace
+ * `total`/`entries` with SQL aggregates and compute `myBalance` per trip.
  */
 export async function loadTripSummariesJson(userId: string): Promise<TripSummaryJson[]> {
   const tripsJson = await loadUserTripsJson(userId)

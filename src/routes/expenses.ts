@@ -9,6 +9,7 @@ import { notFound, validationError } from '../errors.js'
 import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
 import { expenseJson, type ExpenseJson, type ParticipantRow } from '../serialize.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
+import { unlinkReceipt } from '../storage.js'
 import {
   amountSchema,
   amountToCents,
@@ -227,7 +228,7 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
   const expenseId = uuidOr404(req.params.expenseId)
   const body = expensePatchSchema.parse(req.body)
 
-  const updated = await db.transaction(async (tx) => {
+  const { expense: updated, replacedReceipt } = await db.transaction(async (tx) => {
     const [existing] = await tx
       .select()
       .from(expenses)
@@ -307,8 +308,17 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
         amountCents: expense!.amountCents,
       },
     })
-    return expenseJson(expense!, rows)
+    return {
+      expense: expenseJson(expense!, rows),
+      // Only when the patch actually swapped the image out; an unchanged or
+      // absent receiptUrl must leave the stored file alone.
+      replacedReceipt:
+        body.receiptUrl !== undefined && existing.receiptUrl !== body.receiptUrl
+          ? existing.receiptUrl
+          : null,
+    }
   })
+  await unlinkReceipt(replacedReceipt)
   void publishToTrip(tripId, {
     type: 'expense:upsert',
     tripId,
@@ -322,7 +332,7 @@ expensesRouter.delete('/:expenseId', async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
   const expenseId = uuidOr404(req.params.expenseId)
-  await db.transaction(async (tx) => {
+  const removed = await db.transaction(async (tx) => {
     // Full returning: the feed entry keeps the deleted row's description.
     const [deleted] = await tx
       .delete(expenses)
@@ -339,7 +349,11 @@ expensesRouter.delete('/:expenseId', async (req, res) => {
         amountCents: deleted.amountCents,
       },
     })
+    return deleted
   })
+  // After the commit: an orphaned file is recoverable, a deleted file whose
+  // transaction then rolled back is not.
+  await unlinkReceipt(removed.receiptUrl)
   void publishToTrip(tripId, {
     type: 'expense:delete',
     tripId,

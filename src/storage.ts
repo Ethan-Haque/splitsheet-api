@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
+import { unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { NextFunction, Request, Response } from 'express'
 import multer from 'multer'
 import { config } from './config.js'
 import { ApiError } from './errors.js'
+import { logger } from './middleware/logging.js'
 
 /** Receipt images live under uploadsDir/receipts, served at /uploads/receipts. */
 export const receiptsDir = path.join(config.uploadsDir, 'receipts')
@@ -46,6 +48,37 @@ const upload = multer({
   // turns that into a 400 with a clear message.
   fileFilter: (_req, file, cb) => cb(null, EXTENSION_BY_TYPE.has(file.mimetype)),
 })
+
+/**
+ * Deletes the stored file behind a receipt URL. Best-effort by design: the row
+ * is already gone by the time this runs, so a missing or unreadable file must
+ * not fail the request that triggered it.
+ *
+ * The URL reaches us from the database, but it originally came from a client
+ * (expense create/patch accept it), so the filename is re-validated here rather
+ * than trusted — `path.basename` plus a separator check keeps a crafted value
+ * from resolving anywhere outside `receiptsDir`.
+ */
+export async function unlinkReceipt(url: string | null | undefined): Promise<void> {
+  if (!url?.startsWith(RECEIPT_URL_PREFIX)) return
+  const name = url.slice(RECEIPT_URL_PREFIX.length)
+  if (name === '' || name !== path.basename(name) || name === '.' || name === '..') return
+
+  const target = path.join(receiptsDir, name)
+  if (path.dirname(target) !== receiptsDir) return
+
+  try {
+    await unlink(target)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    logger.warn({ err, url }, 'Failed to delete receipt file')
+  }
+}
+
+/** Deletes many receipts, ignoring nulls. Used when a whole trip goes away. */
+export async function unlinkReceipts(urls: (string | null)[]): Promise<void> {
+  await Promise.all(urls.map((url) => unlinkReceipt(url)))
+}
 
 /**
  * multer's single-file parser wrapped so its MulterError (which the error

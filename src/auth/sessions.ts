@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { eq, lt } from 'drizzle-orm'
 import type { CookieOptions, Request, Response } from 'express'
 import { config } from '../config.js'
 import { db } from '../db/index.js'
 import { sessions, users } from '../db/schema.js'
+import { logger } from '../middleware/logging.js'
 
 export const SESSION_COOKIE = 'session'
 
@@ -60,6 +61,43 @@ export async function validateSessionToken(token: string): Promise<SessionUser |
 
 export async function destroySession(token: string): Promise<void> {
   await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)))
+}
+
+/** Hourly is plenty: rows are already inert once expired, this reclaims space. */
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000
+
+/**
+ * Deletes every session past its expiry. Logging out and presenting a stale
+ * token both delete rows on their own, but neither covers the common case —
+ * a tab that is simply closed and never returns — so without this the table
+ * only ever grows. Returns the number of rows removed.
+ */
+export async function sweepExpiredSessions(): Promise<number> {
+  const deleted = await db
+    .delete(sessions)
+    .where(lt(sessions.expiresAt, new Date()))
+    .returning({ id: sessions.id })
+  return deleted.length
+}
+
+/**
+ * Starts the background sweep. Called from the server entrypoint rather than at
+ * import time so tests can drive `sweepExpiredSessions` directly without a
+ * timer running behind them. Unref'd: a pending sweep must not hold the process
+ * open during shutdown.
+ */
+export function startSessionSweep(): NodeJS.Timeout {
+  const timer = setInterval(() => {
+    void sweepExpiredSessions()
+      .then((removed) => {
+        if (removed > 0) logger.info({ removed }, 'Swept expired sessions')
+      })
+      // A failed sweep is not fatal — the next one retries — but an unhandled
+      // rejection from a timer would take the process down.
+      .catch((err: unknown) => logger.error({ err }, 'Failed to sweep expired sessions'))
+  }, SWEEP_INTERVAL_MS)
+  timer.unref()
+  return timer
 }
 
 function cookieOptions(): CookieOptions {

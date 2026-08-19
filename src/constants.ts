@@ -67,7 +67,7 @@ export function currencySymbol(code: string): string {
   return CURRENCY_SYMBOLS[code] ?? '$'
 }
 
-/** Same rounding as the frontend's `round2`, duplicated in `balances.ts`. */
+/** Same rounding as the frontend's `round2`; `balances.ts` re-exports this. */
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
 }

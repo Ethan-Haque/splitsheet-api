@@ -1,6 +1,24 @@
-import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, MemoryStore, rateLimit } from 'express-rate-limit'
 import { config } from '../config.js'
 import { ApiError } from '../errors.js'
+
+/**
+ * Off by default under test, because the suite registers and signs in dozens
+ * of users per run and would trip every limiter. Tests that assert limiting
+ * itself turn it back on around the case — see `test/rate-limit.test.ts`.
+ */
+let enforced = !config.isTest
+
+/** Every limiter's store, so tests can clear counts between cases. */
+const stores: MemoryStore[] = []
+
+export function setRateLimitEnforcement(on: boolean): void {
+  enforced = on
+}
+
+export async function resetRateLimits(): Promise<void> {
+  await Promise.all(stores.map((store) => store.resetAll()))
+}
 
 /**
  * Counts live in process memory, which is enough for a single-container
@@ -12,14 +30,18 @@ import { ApiError } from '../errors.js'
  * subnet, which express-rate-limit requires of any custom IP-derived key.
  */
 function limiter(windowMs: number, limit: number, message: string, perUser = false) {
+  // Held explicitly rather than left to the default so `resetRateLimits` has
+  // something to clear.
+  const store = new MemoryStore()
+  stores.push(store)
   return rateLimit({
     windowMs,
     limit,
+    store,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     ...(perUser ? { keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? '') } : {}),
-    // The test suite registers and signs in dozens of users per run.
-    skip: () => config.isTest,
+    skip: () => !enforced,
     // Route the 429 through errorHandler so the body matches every other
     // error the frontend parses.
     handler: (_req, _res, next) => next(new ApiError(429, message)),
@@ -48,5 +70,17 @@ export const friendLookupLimiter = limiter(
   15 * 60_000,
   30,
   'Too many lookups. Try again in a few minutes.',
+  true,
+)
+
+/**
+ * Receipts are the only route that writes to disk, and each one may be
+ * MAX_RECEIPT_BYTES. Membership alone is not a budget, so cap the rate too:
+ * without this a single member can fill the volume. Keyed per account.
+ */
+export const receiptUploadLimiter = limiter(
+  15 * 60_000,
+  60,
+  'Too many uploads. Try again in a few minutes.',
   true,
 )

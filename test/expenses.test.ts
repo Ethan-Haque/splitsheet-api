@@ -1,7 +1,15 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BALANCE_EPSILON, computeBalances, round2, shareOf } from '../src/balances.js'
+import { receiptsDir } from '../src/storage.js'
 import { createTripWithGhosts, registerUser, validExpense } from './helpers.js'
 import type { TripJson } from '../src/serialize.js'
+
+/** Absolute path of a stored receipt, from the URL the upload route returned. */
+function receiptFile(url: string): string {
+  return path.join(receiptsDir, path.basename(url))
+}
 
 describe('expenses', () => {
   it('creates an expense whose payer is not a participant', async () => {
@@ -312,6 +320,87 @@ describe('expenses', () => {
       .send({ receiptUrl: null })
     expect(cleared.status).toBe(200)
     expect(cleared.body.receiptUrl).toBeUndefined()
+  })
+
+  /** Uploads the tiny PNG and returns both its URL and its path on disk. */
+  async function uploadReceipt(
+    user: Awaited<ReturnType<typeof registerUser>>,
+    tripId: string,
+  ): Promise<{ url: string; file: string }> {
+    const up = await user.agent
+      .post(`/api/trips/${tripId}/receipts`)
+      .attach('file', TINY_PNG, { filename: 'receipt.png', contentType: 'image/png' })
+    expect(up.status).toBe(201)
+    expect(existsSync(receiptFile(up.body.url))).toBe(true)
+    return { url: up.body.url, file: receiptFile(up.body.url) }
+  }
+
+  it('deletes the stored file when the expense is deleted', async () => {
+    const user = await registerUser()
+    const { trip, ownerId } = await createTripWithGhosts(user)
+    const receipt = await uploadReceipt(user, trip.id)
+
+    const created = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId], { receiptUrl: receipt.url }))
+    expect(created.status).toBe(201)
+
+    const removed = await user.agent.delete(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+    expect(removed.status).toBe(204)
+    expect(existsSync(receipt.file)).toBe(false)
+  })
+
+  it('deletes the previous file when a receipt is replaced or cleared', async () => {
+    const user = await registerUser()
+    const { trip, ownerId } = await createTripWithGhosts(user)
+    const first = await uploadReceipt(user, trip.id)
+
+    const created = await user.agent
+      .post(`/api/trips/${trip.id}/expenses`)
+      .send(validExpense(ownerId, [ownerId], { receiptUrl: first.url }))
+    expect(created.status).toBe(201)
+
+    // Swapping in a new image drops the old file and keeps the new one.
+    const second = await uploadReceipt(user, trip.id)
+    const replaced = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ receiptUrl: second.url })
+    expect(replaced.status).toBe(200)
+    expect(existsSync(first.file)).toBe(false)
+    expect(existsSync(second.file)).toBe(true)
+
+    // A patch that does not mention receiptUrl must leave the file alone.
+    const untouched = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ description: 'Renamed' })
+    expect(untouched.status).toBe(200)
+    expect(existsSync(second.file)).toBe(true)
+
+    // Clearing it removes the file too.
+    const cleared = await user.agent
+      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+      .send({ receiptUrl: null })
+    expect(cleared.status).toBe(200)
+    expect(existsSync(second.file)).toBe(false)
+  })
+
+  it('deletes every receipt in the trip when the trip is deleted', async () => {
+    const user = await registerUser()
+    const { trip, ownerId } = await createTripWithGhosts(user)
+    const one = await uploadReceipt(user, trip.id)
+    const two = await uploadReceipt(user, trip.id)
+
+    for (const receipt of [one, two]) {
+      const created = await user.agent
+        .post(`/api/trips/${trip.id}/expenses`)
+        .send(validExpense(ownerId, [ownerId], { receiptUrl: receipt.url }))
+      expect(created.status).toBe(201)
+    }
+
+    const removed = await user.agent.delete(`/api/trips/${trip.id}`)
+    expect(removed.status).toBe(204)
+    expect(existsSync(one.file)).toBe(false)
+    expect(existsSync(two.file)).toBe(false)
   })
 
   it('rejects a non-image upload and an arbitrary receipt path', async () => {

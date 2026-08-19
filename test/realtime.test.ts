@@ -215,6 +215,41 @@ describe('GET /api/events', () => {
     expect(cleared).toMatchObject({ viewers: [] })
   })
 
+  it("refuses a presence report naming another member's client id", async () => {
+    const { alice, bob, trip } = await tripWithTwoUsers()
+    const aliceSse = await connect(alice, 'alice-hijack')
+    await connect(bob, 'bob-hijack')
+
+    await bob.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-hijack', viewing: true, editing: null })
+    await aliceSse.next((e) => e.type === 'presence' && e.viewers.length === 1)
+
+    // Alice knows 'bob-hijack' because viewer lists carry every clientId, but
+    // knowing it must not let her evict Bob or take over his entry.
+    const evict = await alice.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-hijack', viewing: false, editing: null })
+    expect(evict.status).toBe(403)
+
+    const takeover = await alice.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'bob-hijack', viewing: true, editing: null })
+    expect(takeover.status).toBe(403)
+
+    // Bob is still there, still Bob.
+    const stillViewing = await alice.agent
+      .post(`/api/trips/${trip.id}/presence`)
+      .send({ clientId: 'alice-hijack', viewing: true, editing: null })
+    expect(stillViewing.status).toBe(204)
+    const viewers = await aliceSse.next((e) => e.type === 'presence' && e.viewers.length === 2)
+    expect(viewers).toMatchObject({
+      viewers: expect.arrayContaining([
+        expect.objectContaining({ clientId: 'bob-hijack', userId: bob.id, name: 'Bob' }),
+      ]),
+    })
+  })
+
   it('sends the current viewers to a newly connected client', async () => {
     const { alice, bob, trip } = await tripWithTwoUsers()
     // Client ids are unique per test: clearClientPresence spans every trip, so

@@ -1,8 +1,9 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { currentTripMember, currentUser } from '../auth/middleware.js'
+import { ApiError } from '../errors.js'
 import type { EditingState, ViewerJson } from './events.js'
-import { publishToTrip } from './registry.js'
+import { clientOwner, publishToTrip } from './registry.js'
 
 /**
  * Who is currently viewing each trip and what they are editing. Ephemeral,
@@ -47,6 +48,25 @@ function broadcastSnapshot(tripId: string): void {
     tripId,
     viewers: tripViewers(tripId),
   })
+}
+
+/**
+ * Refuses a heartbeat that names a clientId belonging to another account.
+ * Viewer lists broadcast every clientId to every member of a trip, so a member
+ * knows their peers' ids by design; without this check they could use one to
+ * drop a peer from the list (`viewing: false`) or take over their entry.
+ *
+ * Ownership is whichever is known: the live SSE stream holding the id, else the
+ * presence entry already recorded under it. An id nobody holds is free to claim
+ * — that is the normal case for a client heartbeating before its stream opens.
+ */
+function assertOwnsClient(tripId: string, clientId: string, userId: string): void {
+  const streamOwner = clientOwner(clientId)
+  const entryOwner = presenceByTrip.get(tripId)?.get(clientId)?.userId
+  const owner = streamOwner ?? entryOwner
+  if (owner !== undefined && owner !== null && owner !== userId) {
+    throw new ApiError(403, 'That client id belongs to another session')
+  }
 }
 
 function setPresence(
@@ -134,11 +154,13 @@ export const presenceRouter: Router = Router({ mergeParams: true })
 presenceRouter.post('/', (req, res) => {
   const member = currentTripMember(req)
   const body = presenceBodySchema.parse(req.body)
+  const user = currentUser(req)
+  assertOwnsClient(member.tripId, body.clientId, user.id)
   setPresence(
     member.tripId,
     {
       clientId: body.clientId,
-      userId: currentUser(req).id,
+      userId: user.id,
       name: member.name,
       editing: body.editing,
     },
