@@ -1,8 +1,8 @@
 # Deploying the API on Coolify
 
 The API and the frontend (`splitsheet-web`) are deployed as two Coolify
-applications under **subdomains of the same parent domain** (e.g. `api.example.com`
-and `app.example.com`) so the `SameSite=Lax` session cookie works across them.
+applications under **subdomains of the same parent domain** (`trip-api.ethanhaque.ca`
+and `trip.ethanhaque.ca`) so the `SameSite=Lax` session cookie works across them.
 
 Migrations run automatically on container startup (before the server starts
 listening), so no pre-deploy command is needed. If a migration fails, the
@@ -13,7 +13,7 @@ container exits non-zero and Coolify keeps the previous deployment running.
 1. **Database**: create a Coolify PostgreSQL resource (v16 to match local dev).
    Copy its **internal** connection URL — the app connects over the Docker
    network, so no SSL config is needed.
-2. **New Application** → this Git repository, branch to deploy.
+2. **New Application** → this Git repository, branch `main`.
 3. **Build Pack**: Dockerfile (the `Dockerfile` at the repo root).
 4. **Environment variables** (runtime):
 
@@ -21,8 +21,8 @@ container exits non-zero and Coolify keeps the previous deployment running.
    | --------------- | ------------------------------------------------------------------------------- |
    | `DATABASE_URL`  | internal Postgres URL from step 1                                               |
    | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)                                 |
-   | `CORS_ORIGIN`   | `https://app.<your-domain>` (exact origins, comma-separated, no trailing slash) |
-   | `COOKIE_DOMAIN` | `.<your-domain>`                                                                |
+   | `CORS_ORIGIN`   | `https://trip.ethanhaque.ca` (exact origins, comma-separated, no trailing slash) |
+   | `COOKIE_DOMAIN` | `.ethanhaque.ca`                                                                |
 
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).
@@ -40,7 +40,7 @@ container exits non-zero and Coolify keeps the previous deployment running.
 5. **Port**: `4000`.
 6. **Health check**: HTTP GET **`/api/health`** on port 4000 (it verifies DB
    connectivity, not just process liveness).
-7. **Domain**: `https://api.<your-domain>`.
+7. **Domain**: `https://trip-api.ethanhaque.ca`.
 
 ## Notes
 
