@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
-import { activityItemJson } from '../activity.js'
+import { activityItemJson, actorOf, recordChange } from '../activity.js'
 import {
   CATEGORIES,
   COVER_GRADIENTS,
@@ -21,8 +21,9 @@ import {
   trips,
   users,
 } from '../db/schema.js'
-import { ApiError, validationError } from '../errors.js'
-import { currentTripMember, currentUser, withTripMember } from '../auth/middleware.js'
+import { ApiError, notFound, validationError } from '../errors.js'
+import { currentTripMember, currentUser, requireRole, withTripMember } from '../auth/middleware.js'
+import { lockTrip, receiptUrlsIn, rowChange, tripSnap, type RowChange } from '../history.js'
 import { loadTripJson, loadTripSummariesJson, loadUserTripsJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { RECEIPT_URL_PREFIX, receiptUpload, unlinkReceipts } from '../storage.js'
@@ -33,6 +34,7 @@ import { parseLimit } from './activity.js'
 import { chargesRouter } from './charges.js'
 import { commentsRouter, expenseCommentsRouter } from './comments.js'
 import { expensesRouter } from './expenses.js'
+import { historyRouter } from './history.js'
 import { settlementsRouter } from './settlements.js'
 import { friendIdsOf } from './friends.js'
 import { membersRouter, nextColor } from './members.js'
@@ -177,7 +179,7 @@ tripsRouter.post('/', async (req, res) => {
           userId: friend.id,
           name: friend.displayName,
           color: nextColor(i + 1),
-          role: 'member' as const,
+          role: 'editor' as const,
         })),
       )
     }
@@ -188,10 +190,18 @@ tripsRouter.post('/', async (req, res) => {
           userId: null,
           name: ghost.name,
           color: ghost.color ?? nextColor(linkedMembers.length + i + 1),
-          role: 'member' as const,
+          role: 'editor' as const,
         })),
       )
     }
+    // The earliest point history can restore to: an empty sheet.
+    await recordChange(tx, {
+      tripId: trip!.id,
+      actor: { userId: user.id, name: user.displayName, color: 1 },
+      type: 'trip.created',
+      payload: { description: trip!.name },
+      changes: [],
+    })
     return loadTripJson(tx, trip!.id)
   })
   // Linked friends added at creation learn about the trip via a snapshot.
@@ -256,27 +266,40 @@ tripRouter.get('/activity', async (req, res) => {
   res.json({ items: rows.map(activityItemJson) })
 })
 
-tripRouter.patch('/', async (req, res) => {
-  const tripId = currentTripMember(req).tripId
+tripRouter.patch('/', requireRole('owner'), async (req, res) => {
+  const member = currentTripMember(req)
+  const tripId = member.tripId
   const body = patchTripSchema.parse(req.body)
-  await db
-    .update(trips)
-    .set({
-      ...(body.name !== undefined ? { name: body.name } : {}),
-      ...(body.location !== undefined ? { location: body.location } : {}),
-      ...(body.startDate !== undefined ? { startDate: body.startDate } : {}),
-      ...(body.endDate !== undefined ? { endDate: body.endDate } : {}),
-      ...(body.status !== undefined ? { status: body.status } : {}),
-      ...(body.currencyCode !== undefined ? { currencyCode: body.currencyCode } : {}),
-      ...(body.cover !== undefined ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) } : {}),
-      ...(body.budget !== undefined
-        ? { budgetCents: body.budget === null ? null : dollarsToCents(body.budget) }
-        : {}),
-      ...(body.categoryBudgets !== undefined
-        ? { categoryBudgets: categoryBudgetCents(body.categoryBudgets) }
-        : {}),
+  await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
+    const [before] = await tx.select().from(trips).where(eq(trips.id, tripId))
+    const [after] = await tx
+      .update(trips)
+      .set({
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.location !== undefined ? { location: body.location } : {}),
+        ...(body.startDate !== undefined ? { startDate: body.startDate } : {}),
+        ...(body.endDate !== undefined ? { endDate: body.endDate } : {}),
+        ...(body.status !== undefined ? { status: body.status } : {}),
+        ...(body.currencyCode !== undefined ? { currencyCode: body.currencyCode } : {}),
+        ...(body.cover !== undefined ? { coverIndex: COVER_GRADIENTS.indexOf(body.cover) } : {}),
+        ...(body.budget !== undefined
+          ? { budgetCents: body.budget === null ? null : dollarsToCents(body.budget) }
+          : {}),
+        ...(body.categoryBudgets !== undefined
+          ? { categoryBudgets: categoryBudgetCents(body.categoryBudgets) }
+          : {}),
+      })
+      .where(eq(trips.id, tripId))
+      .returning()
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(member),
+      type: 'trip.updated',
+      payload: { description: after!.name },
+      changes: [rowChange('trip', tripId, tripSnap(before!), tripSnap(after!))],
     })
-    .where(eq(trips.id, tripId))
+  })
   const updated = await loadTripJson(db, tripId)
   void publishToTrip(tripId, {
     type: 'trip:snapshot',
@@ -303,6 +326,15 @@ tripRouter.delete('/', async (req, res) => {
   // RESTRICT, so children go before members, members before the trip.
   const receiptUrls = await db.transaction(async (tx) => {
     const tripId = member.tripId
+    // Deleted and replaced receipts stay on disk for undo; history is the
+    // only record of them, and it goes with the trip.
+    const history = await tx
+      .select({ changes: activityLog.changes })
+      .from(activityLog)
+      .where(eq(activityLog.tripId, tripId))
+    const historicalReceipts = history.flatMap((h) =>
+      receiptUrlsIn(h.changes as RowChange[] | null),
+    )
     await tx.delete(charges).where(eq(charges.tripId, tripId))
     await tx.delete(settlements).where(eq(settlements.tripId, tripId))
     // Returning the receipt paths is what makes the files collectable: once
@@ -314,7 +346,7 @@ tripRouter.delete('/', async (req, res) => {
     await tx.delete(tripInvites).where(eq(tripInvites.tripId, tripId))
     await tx.delete(tripMembers).where(eq(tripMembers.tripId, tripId))
     await tx.delete(trips).where(eq(trips.id, tripId))
-    return deletedExpenses.map((e) => e.receiptUrl)
+    return [...new Set([...deletedExpenses.map((e) => e.receiptUrl), ...historicalReceipts])]
   })
   await unlinkReceipts(receiptUrls)
   clearTripPresence(member.tripId)
@@ -328,11 +360,16 @@ const inviteBodySchema = z
   .object({
     expiresInDays: z.number().int().positive().max(365).optional(),
     claimMemberId: z.string().uuid('Unknown member').optional(),
+    role: z.enum(['editor', 'viewer']).optional(),
   })
   .optional()
 
-/** Any member can mint a join code; codes are copy-paste (no email sending). */
-tripRouter.post('/invites', async (req, res) => {
+/**
+ * The owner mints join codes; codes are copy-paste (no email sending). Plain
+ * links default to view-only so a leaked link can't be used to edit; claim
+ * links stand in for someone already on the sheet, so they default to editor.
+ */
+tripRouter.post('/invites', requireRole('owner'), async (req, res) => {
   const member = currentTripMember(req)
   const user = currentUser(req)
   const body = inviteBodySchema.parse(req.body ?? {}) ?? {}
@@ -364,22 +401,84 @@ tripRouter.post('/invites', async (req, res) => {
       createdBy: user.id,
       expiresAt,
       claimMemberId: body.claimMemberId ?? null,
+      role: body.role ?? (body.claimMemberId ? 'editor' : 'viewer'),
     })
     .returning()
-  res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt })
+  res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt, role: invite!.role })
+})
+
+/** Links that still work: not revoked and not expired, newest first. */
+tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
+  const tripId = currentTripMember(req).tripId
+  const rows = await db
+    .select({
+      code: tripInvites.code,
+      role: tripInvites.role,
+      expiresAt: tripInvites.expiresAt,
+      createdAt: tripInvites.createdAt,
+      claimMemberId: tripInvites.claimMemberId,
+      claimName: tripMembers.name,
+      claimUserId: tripMembers.userId,
+    })
+    .from(tripInvites)
+    .leftJoin(tripMembers, eq(tripMembers.id, tripInvites.claimMemberId))
+    .where(
+      and(
+        eq(tripInvites.tripId, tripId),
+        isNull(tripInvites.revokedAt),
+        or(isNull(tripInvites.expiresAt), gt(tripInvites.expiresAt, new Date())),
+      ),
+    )
+    .orderBy(desc(tripInvites.createdAt))
+  res.json({
+    items: rows.map((r) => ({
+      code: r.code,
+      role: r.role,
+      expiresAt: r.expiresAt,
+      createdAt: r.createdAt,
+      // Only while the placeholder is still unclaimed; after that the link
+      // just adds a new member.
+      claimName: r.claimMemberId && !r.claimUserId ? r.claimName : null,
+    })),
+  })
+})
+
+tripRouter.delete('/invites/:code', requireRole('owner'), async (req, res) => {
+  const tripId = currentTripMember(req).tripId
+  const code = req.params.code as string
+  const [revoked] = await db
+    .update(tripInvites)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(tripInvites.code, code),
+        eq(tripInvites.tripId, tripId),
+        isNull(tripInvites.revokedAt),
+      ),
+    )
+    .returning({ id: tripInvites.id })
+  if (!revoked) throw notFound()
+  res.status(204).end()
 })
 
 /** Uploads a receipt image and returns its path; membership is enforced by
     withTripMember above. The path is stored on an expense via the normal
     expense create/patch routes. */
-tripRouter.post('/receipts', receiptUploadLimiter, receiptUpload, (req, res) => {
-  if (!req.file) {
-    throw validationError({ file: 'Choose a JPEG, PNG, or WebP image' })
-  }
-  res.status(201).json({ url: `${RECEIPT_URL_PREFIX}${req.file.filename}` })
-})
+tripRouter.post(
+  '/receipts',
+  requireRole('editor'),
+  receiptUploadLimiter,
+  receiptUpload,
+  (req, res) => {
+    if (!req.file) {
+      throw validationError({ file: 'Choose a JPEG, PNG, or WebP image' })
+    }
+    res.status(201).json({ url: `${RECEIPT_URL_PREFIX}${req.file.filename}` })
+  },
+)
 
 tripRouter.use('/presence', presenceRouter)
+tripRouter.use('/history', historyRouter)
 tripRouter.use('/members', membersRouter)
 // Comment routes before the expenses mount so /expenses/:id/comments resolves
 // to its own router rather than falling through the expense handlers.

@@ -1,6 +1,6 @@
 import { asc, desc, eq, inArray } from 'drizzle-orm'
 import { computeBalances, round2 } from './balances.js'
-import { COVER_GRADIENTS, centsToDollars, currencySymbol } from './constants.js'
+import { COVER_GRADIENTS, centsToDollars, currencySymbol, type MemberRole } from './constants.js'
 import { db, type Db, type Tx } from './db/index.js'
 import {
   charges,
@@ -24,7 +24,7 @@ export type PersonJson = {
   color: number
   /** Account id of the linked user, or null for ghost members. */
   userId: string | null
-  role: 'owner' | 'member'
+  role: MemberRole
 }
 
 export type ExpenseJson = {

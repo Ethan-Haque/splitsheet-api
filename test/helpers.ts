@@ -70,3 +70,20 @@ export function validExpense(
     ...overrides,
   }
 }
+
+/** Registers `displayName` and joins `tripId` through an owner-minted invite with `role`. */
+export async function joinAs(
+  owner: TestUser,
+  tripId: string,
+  role: 'editor' | 'viewer',
+  displayName = role === 'editor' ? 'Eddie' : 'Vera',
+): Promise<{ user: TestUser; memberId: string }> {
+  const invite = await owner.agent.post(`/api/trips/${tripId}/invites`).send({ role })
+  expect(invite.status).toBe(201)
+  const user = await registerUser(displayName)
+  const joined = await user.agent.post(`/api/invites/${invite.body.code}/accept`)
+  expect(joined.status).toBe(200)
+  const me = (joined.body as TripJson).people.find((p) => p.userId === user.id)!
+  expect(me.role).toBe(role)
+  return { user, memberId: me.id }
+}

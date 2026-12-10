@@ -335,22 +335,7 @@ describe('expenses', () => {
     return { url: up.body.url, file: receiptFile(up.body.url) }
   }
 
-  it('deletes the stored file when the expense is deleted', async () => {
-    const user = await registerUser()
-    const { trip, ownerId } = await createTripWithGhosts(user)
-    const receipt = await uploadReceipt(user, trip.id)
-
-    const created = await user.agent
-      .post(`/api/trips/${trip.id}/expenses`)
-      .send(validExpense(ownerId, [ownerId], { receiptUrl: receipt.url }))
-    expect(created.status).toBe(201)
-
-    const removed = await user.agent.delete(`/api/trips/${trip.id}/expenses/${created.body.id}`)
-    expect(removed.status).toBe(204)
-    expect(existsSync(receipt.file)).toBe(false)
-  })
-
-  it('deletes the previous file when a receipt is replaced or cleared', async () => {
+  it('keeps a deleted or replaced receipt for undo until the trip goes', async () => {
     const user = await registerUser()
     const { trip, ownerId } = await createTripWithGhosts(user)
     const first = await uploadReceipt(user, trip.id)
@@ -360,27 +345,21 @@ describe('expenses', () => {
       .send(validExpense(ownerId, [ownerId], { receiptUrl: first.url }))
     expect(created.status).toBe(201)
 
-    // Swapping in a new image drops the old file and keeps the new one.
+    // Replaced: only history points at the first file now, and it survives.
     const second = await uploadReceipt(user, trip.id)
     const replaced = await user.agent
       .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
       .send({ receiptUrl: second.url })
     expect(replaced.status).toBe(200)
+    expect(existsSync(first.file)).toBe(true)
+
+    const removed = await user.agent.delete(`/api/trips/${trip.id}/expenses/${created.body.id}`)
+    expect(removed.status).toBe(204)
+    expect(existsSync(second.file)).toBe(true)
+
+    // Deleting the trip collects both, though no expense references either.
+    expect((await user.agent.delete(`/api/trips/${trip.id}`)).status).toBe(204)
     expect(existsSync(first.file)).toBe(false)
-    expect(existsSync(second.file)).toBe(true)
-
-    // A patch that does not mention receiptUrl must leave the file alone.
-    const untouched = await user.agent
-      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
-      .send({ description: 'Renamed' })
-    expect(untouched.status).toBe(200)
-    expect(existsSync(second.file)).toBe(true)
-
-    // Clearing it removes the file too.
-    const cleared = await user.agent
-      .patch(`/api/trips/${trip.id}/expenses/${created.body.id}`)
-      .send({ receiptUrl: null })
-    expect(cleared.status).toBe(200)
     expect(existsSync(second.file)).toBe(false)
   })
 

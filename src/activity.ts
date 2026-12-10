@@ -2,6 +2,7 @@ import { centsToDollars } from './constants.js'
 import type { Db, Tx } from './db/index.js'
 import { activityLog } from './db/schema.js'
 import { touchTrip } from './db/touch.js'
+import { isNoop, type RowChange } from './history.js'
 
 export const ACTIVITY_TYPES = [
   'expense.added',
@@ -17,6 +18,11 @@ export const ACTIVITY_TYPES = [
   'member.added',
   'member.removed',
   'member.joined',
+  'member.role_changed',
+  'trip.created',
+  'trip.updated',
+  'history.reverted',
+  'history.restored',
 ] as const
 
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]
@@ -29,8 +35,19 @@ export type ActivityPayload = {
   fromName?: string
   /** The other person involved (payee, member added/removed). */
   targetName?: string
-  /** Bulk import: how many expenses landed. */
+  /** Bulk import: how many expenses landed; history: how many rows changed. */
   count?: number
+  /** member.role_changed: the role granted. */
+  role?: string
+  /**
+   * history.*: the entry undone or restored to, copied at write time so the
+   * line still reads right however far back that entry has scrolled.
+   */
+  of?: { type: string; actorName: string; payload: ActivityPayload }
+  /** history.restored: the sheet as it was just after or just before `of`. */
+  position?: 'after' | 'before'
+  /** history.reverted: this undid an undo, so `of` is back in force. */
+  redo?: true
 }
 
 export type ActivityActor = {
@@ -61,8 +78,15 @@ export async function recordChange(
     type: ActivityType
     refId?: string
     payload?: ActivityPayload
+    /** Row snapshots that make the entry revertible (see history.ts). */
+    changes?: RowChange[]
   },
 ): Promise<void> {
+  // Saving a form untouched still sends a PATCH; it shouldn't show up as an
+  // edit anyone has to read past or could undo.
+  if (entry.changes && isNoop(entry.changes)) return
+  // Touch first: the trip row lock it takes orders `seq` by commit.
+  await touchTrip(dbx, entry.tripId)
   await dbx.insert(activityLog).values({
     tripId: entry.tripId,
     actorUserId: entry.actor.userId,
@@ -71,8 +95,8 @@ export async function recordChange(
     type: entry.type,
     refId: entry.refId ?? null,
     payload: entry.payload ?? {},
+    changes: entry.changes ?? null,
   })
-  await touchTrip(dbx, entry.tripId)
 }
 
 export type ActivityItemJson = {
@@ -87,11 +111,54 @@ export type ActivityItemJson = {
   targetName?: string
   amount?: number
   count?: number
+  role?: string
+  of?: ActivityRefJson
+  position?: 'after' | 'before'
+  redo?: true
   createdAt: string
 }
 
+/** The entry a history.* entry acted on, in the same shape minus its framing. */
+export type ActivityRefJson = {
+  type: string
+  actorName: string
+  description?: string
+  fromName?: string
+  targetName?: string
+  amount?: number
+  count?: number
+  role?: string
+  /** An undo or restore target's own target, one level deep. */
+  of?: ActivityRefJson
+  position?: 'after' | 'before'
+}
+
+function refJson(of: NonNullable<ActivityPayload['of']>): ActivityRefJson {
+  return {
+    type: of.type,
+    actorName: of.actorName,
+    ...payloadFields(of.payload),
+    ...(of.payload.of ? { of: refJson(of.payload.of) } : {}),
+    ...(of.payload.position !== undefined ? { position: of.payload.position } : {}),
+  }
+}
+
+function payloadFields(payload: ActivityPayload) {
+  return {
+    ...(payload.description !== undefined ? { description: payload.description } : {}),
+    ...(payload.fromName !== undefined ? { fromName: payload.fromName } : {}),
+    ...(payload.targetName !== undefined ? { targetName: payload.targetName } : {}),
+    ...(payload.amountCents !== undefined ? { amount: centsToDollars(payload.amountCents) } : {}),
+    ...(payload.count !== undefined ? { count: payload.count } : {}),
+    ...(payload.role !== undefined ? { role: payload.role } : {}),
+  }
+}
+
 export function activityItemJson(
-  row: typeof activityLog.$inferSelect & { tripName: string },
+  row: Pick<
+    typeof activityLog.$inferSelect,
+    'id' | 'tripId' | 'type' | 'actorName' | 'actorColor' | 'payload' | 'createdAt'
+  > & { tripName: string },
 ): ActivityItemJson {
   const payload = (row.payload ?? {}) as ActivityPayload
   return {
@@ -101,11 +168,10 @@ export function activityItemJson(
     type: row.type,
     actorName: row.actorName,
     actorColor: row.actorColor,
-    ...(payload.description !== undefined ? { description: payload.description } : {}),
-    ...(payload.fromName !== undefined ? { fromName: payload.fromName } : {}),
-    ...(payload.targetName !== undefined ? { targetName: payload.targetName } : {}),
-    ...(payload.amountCents !== undefined ? { amount: centsToDollars(payload.amountCents) } : {}),
-    ...(payload.count !== undefined ? { count: payload.count } : {}),
+    ...payloadFields(payload),
+    ...(payload.of ? { of: refJson(payload.of) } : {}),
+    ...(payload.position !== undefined ? { position: payload.position } : {}),
+    ...(payload.redo ? { redo: true as const } : {}),
     createdAt: row.createdAt.toISOString(),
   }
 }

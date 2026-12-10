@@ -34,9 +34,14 @@ describe('activity log', () => {
     })
 
     const items = await feed(user)
-    // Newest first: settlement, charge, expense (member.* entries are not
+    // Newest first, back to the trip's creation (member.* entries are not
     // written for creation-time ghosts).
-    expect(items.map((i) => i.type)).toEqual(['settlement.added', 'charge.added', 'expense.added'])
+    expect(items.map((i) => i.type)).toEqual([
+      'settlement.added',
+      'charge.added',
+      'expense.added',
+      'trip.created',
+    ])
     expect(items[2]).toMatchObject({
       tripId: trip.id,
       tripName: trip.name,
@@ -89,7 +94,7 @@ describe('activity log', () => {
     expect(res.status).toBe(201)
 
     const items = await feed(user)
-    expect(items).toHaveLength(1)
+    expect(items.map((i) => i.type)).toEqual(['expenses.imported', 'trip.created'])
     expect(items[0]).toMatchObject({
       type: 'expenses.imported',
       count: 5,
@@ -108,7 +113,12 @@ describe('activity log', () => {
     await joiner.agent.post(`/api/invites/${invite.body.code}/accept`)
 
     const items = await feed(owner)
-    expect(items.map((i) => i.type)).toEqual(['member.joined', 'member.removed', 'member.added'])
+    expect(items.map((i) => i.type)).toEqual([
+      'member.joined',
+      'member.removed',
+      'member.added',
+      'trip.created',
+    ])
     expect(items[0]!.actorName).toBe('Leo')
     expect(items[1]).toMatchObject({ actorName: 'Maya', targetName: 'Sam' })
     expect(items[2]).toMatchObject({ actorName: 'Maya', targetName: 'Sam' })
@@ -141,8 +151,10 @@ describe('activity log', () => {
 
     const res = await member.agent.get(`/api/trips/${trip.id}/activity`)
     expect(res.status).toBe(200)
-    expect(res.body.items).toHaveLength(1)
-    expect(res.body.items[0].type).toBe('expense.added')
+    expect(res.body.items.map((i: ActivityItemJson) => i.type)).toEqual([
+      'expense.added',
+      'trip.created',
+    ])
 
     expect((await outsider.agent.get(`/api/trips/${trip.id}/activity`)).status).toBe(404)
   })

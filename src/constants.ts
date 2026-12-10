@@ -43,7 +43,12 @@ export const SPLIT_MODES = ['equal', 'shares', 'exact'] as const
 export type SplitMode = (typeof SPLIT_MODES)[number]
 export type TripStatus = (typeof TRIP_STATUSES)[number]
 
-export const MEMBER_ROLES = ['owner', 'member'] as const
+/**
+ * Ranked lowest to highest: a viewer reads and comments, an editor also
+ * changes money rows, the owner also manages the sheet, its people and history.
+ */
+export const MEMBER_ROLES = ['viewer', 'editor', 'owner'] as const
+export type MemberRole = (typeof MEMBER_ROLES)[number]
 
 /** The frontend's `currency` field is a display symbol, not an ISO code. */
 const CURRENCY_SYMBOLS: Record<string, string> = {

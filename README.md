@@ -6,7 +6,9 @@ API responses match the frontend's existing TypeScript types (`lib/expense-data.
 
 ## Features
 
-- **Shared trips** with per-trip members, an owner role, and copy-paste invite codes.
+- **Shared trips** with per-trip members and copy-paste invite codes the owner can list and revoke.
+- **Roles**: a viewer reads and comments; an editor also adds, edits and deletes expenses, charges and payments; the owner also manages trip settings, people, roles, invites and history. Plain invite links grant view-only by default; claim links grant edit. Checked server-side on every route (403).
+- **Revision history**: every mutation stores row-level before/after snapshots. The owner can undo one change or restore the whole sheet to any earlier point; each undo or restore is itself an entry, so it can be reversed. History never changes who has access: rows of members with an account are left alone, and a removed account that restored money rows need comes back only as a placeholder.
 - **Ghost members** — people on a trip without an account. An invite can target one, so when they sign up their whole expense history attaches to the new account.
 - **Three split modes**: equal, integer share weights, and exact per-person amounts that must reconcile to the total to the cent. The payer need not be a participant.
 - **Charges and settlements** — one-off "you owe me" lines, and recorded payments that close a balance out.
@@ -87,12 +89,18 @@ POST   /api/trips                    {name, location?, startDate?, endDate?, sta
                                       memberUserIds?: string[] (friends, added as linked members)}
 GET    /api/trips/:id                one hydrated Trip; ?since=<updatedAt> returns
                                      {unchanged: true, updatedAt} when nothing changed
-PATCH  /api/trips/:id                any of name/location/startDate/endDate/status/cover/
-                                     currencyCode/budget (null clears)/categoryBudgets
+PATCH  /api/trips/:id                owner only. Any of name/location/startDate/endDate/
+                                     status/cover/currencyCode/budget (null clears)/categoryBudgets
 DELETE /api/trips/:id                owner only (403 otherwise)
 
-POST   /api/trips/:id/members        {name, color?} → ghost member, or {userId, color?} → linked friend
-DELETE /api/trips/:id/members/:mid   409 if the owner or referenced by any expense/charge/settlement
+POST   /api/trips/:id/members        {name, color?} → ghost member (editor+), or
+                                     {userId, color?, role?} → linked friend (owner only)
+PATCH  /api/trips/:id/members/:mid   owner only. {role: 'editor'|'viewer'}; 409 for the owner,
+                                     400 for a ghost
+DELETE /api/trips/:id/members/:mid   owner only. 409 if the owner or referenced by any
+                                     expense/charge/settlement
+
+Expenses, charges, settlements and receipts below need editor or owner (403 for viewers).
 
 POST   /api/trips/:id/expenses       {date, description, category, paidBy, amount, participants,
                                       splitMode?, splits?}
@@ -120,7 +128,22 @@ POST   /api/trips/:id/receipts       multipart {file} → {url}. JPEG/PNG/WebP, 
 GET    /api/trips/:id/activity       → {items} for this trip, newest first (?limit=, ≤200)
 POST   /api/trips/:id/presence       {clientId, viewing, editing} — heartbeat; 204
 
-POST   /api/trips/:id/invites        {expiresInDays?, claimMemberId?} → {code, expiresAt}
+GET    /api/trips/:id/history        → {items, memberNames, hasMore}, newest first. Every member
+                                     may read it. ?before=<entry id> pages back, ?limit= (≤200).
+                                     Items are activity entries plus {refId, changes, revertible,
+                                     restorable}.
+POST   /api/trips/:id/history/:aid/revert   owner only. Undo one entry; 409 with
+                                     fields.history='changed_since' if a row it touched
+                                     was edited again later. → the whole Trip
+POST   /api/trips/:id/history/restore       owner only. {activityId, position?: 'after'|'before'}
+                                     puts the sheet back as it was right after (or before)
+                                     the entry. → the whole Trip
+
+POST   /api/trips/:id/invites        owner only. {expiresInDays?, claimMemberId?, role?}
+                                     → {code, expiresAt, role}. role defaults to viewer, or
+                                     editor for a claim link
+GET    /api/trips/:id/invites        owner only. Live (unrevoked, unexpired) links
+DELETE /api/trips/:id/invites/:code  owner only. Revokes; preview and accept then 404
 GET    /api/invites/:code            public preview card: {tripName, location, startDate,
                                      endDate, status, cover, memberCount, members (first 5,
                                      names masked), invitedBy, claimName, expiresAt}.

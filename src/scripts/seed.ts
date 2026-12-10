@@ -196,7 +196,7 @@ async function seed(): Promise<void> {
             userId: key === 'p1' ? maya!.id : null, // everyone but Maya is a ghost
             name: ROSTER[key].name,
             color: ROSTER[key].color,
-            role: key === 'p1' ? 'owner' : 'member',
+            role: key === 'p1' ? 'owner' : 'editor',
           })
           .returning({ id: tripMembers.id })
         memberIds.set(key, member!.id)

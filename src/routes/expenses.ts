@@ -6,10 +6,17 @@ import { actorOf, recordChange } from '../activity.js'
 import { db, type Tx } from '../db/index.js'
 import { expenseParticipants, expenses } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
-import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
+import { currentTripMember, requireRole, uuidOr404 } from '../auth/middleware.js'
 import { expenseJson, type ExpenseJson, type ParticipantRow } from '../serialize.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
-import { unlinkReceipt } from '../storage.js'
+import {
+  expenseSnap,
+  loadExpenseSnap,
+  lockTrip,
+  participantValues,
+  rowChange,
+  type ExpenseSnap,
+} from '../history.js'
 import {
   amountSchema,
   amountToCents,
@@ -121,7 +128,7 @@ async function insertExpense(
   members: Set<string>,
   body: ExpenseBody,
   fieldPrefix = '',
-): Promise<ExpenseJson> {
+): Promise<{ json: ExpenseJson; snap: ExpenseSnap }> {
   assertMember(members, body.paidBy, `${fieldPrefix}paidBy`)
   const participants = [...new Set(body.participants)]
   for (const [i, memberId] of participants.entries()) {
@@ -144,21 +151,21 @@ async function insertExpense(
       receiptUrl: body.receiptUrl ?? null,
     })
     .returning()
-  await tx
-    .insert(expenseParticipants)
-    .values(rows.map((row) => ({ expenseId: expense!.id, ...row })))
-  return expenseJson(expense!, rows)
+  await tx.insert(expenseParticipants).values(participantValues(expense!.id, rows))
+  return { json: expenseJson(expense!, rows), snap: expenseSnap(expense!, rows) }
 }
 
 export const expensesRouter: Router = Router({ mergeParams: true })
+expensesRouter.use(requireRole('editor'))
 
 expensesRouter.post('/', async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
   const body = expenseBodySchema.parse(req.body)
   const created = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const members = await tripMemberIds(tx, tripId)
-    const expense = await insertExpense(tx, tripId, members, body)
+    const { json: expense, snap } = await insertExpense(tx, tripId, members, body)
     await recordChange(tx, {
       tripId,
       actor: actorOf(member),
@@ -166,8 +173,9 @@ expensesRouter.post('/', async (req, res) => {
       refId: expense.id,
       payload: {
         description: expense.description,
-        amountCents: amountToCents(expense.amount, 'amount'),
+        amountCents: snap.amountCents,
       },
+      changes: [rowChange('expense', expense.id, null, snap)],
     })
     return expense
   })
@@ -190,22 +198,25 @@ expensesRouter.post('/bulk', async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
   const created = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const members = await tripMemberIds(tx, tripId)
-    const results: ExpenseJson[] = []
+    const results: { json: ExpenseJson; snap: ExpenseSnap }[] = []
     for (const [i, body] of bodies.entries()) {
       results.push(await insertExpense(tx, tripId, members, body, `${i}.`))
     }
-    // One feed entry for the whole import, not one per row.
+    // One feed entry for the whole import, not one per row, so one undo
+    // takes the whole import back out.
     await recordChange(tx, {
       tripId,
       actor: actorOf(member),
       type: 'expenses.imported',
       payload: {
         count: results.length,
-        amountCents: results.reduce((sum, e) => sum + amountToCents(e.amount, 'amount'), 0),
+        amountCents: results.reduce((sum, r) => sum + r.snap.amountCents, 0),
       },
+      changes: results.map((r) => rowChange('expense', r.json.id, null, r.snap)),
     })
-    return results
+    return results.map((r) => r.json)
   })
   void publishToTrip(tripId, {
     type: 'expense:upsert',
@@ -228,7 +239,8 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
   const expenseId = uuidOr404(req.params.expenseId)
   const body = expensePatchSchema.parse(req.body)
 
-  const { expense: updated, replacedReceipt } = await db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const [existing] = await tx
       .select()
       .from(expenses)
@@ -257,6 +269,7 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       .from(expenseParticipants)
       .where(eq(expenseParticipants.expenseId, expenseId))
       .orderBy(expenseParticipants.createdAt)
+    const before = expenseSnap(existing, existingRows)
 
     // Validate the merged result: any patched field combines with what's
     // stored, so a partial patch can't leave the split inconsistent.
@@ -297,7 +310,7 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       .returning()
 
     await tx.delete(expenseParticipants).where(eq(expenseParticipants.expenseId, expenseId))
-    await tx.insert(expenseParticipants).values(rows.map((row) => ({ expenseId, ...row })))
+    await tx.insert(expenseParticipants).values(participantValues(expenseId, rows))
     await recordChange(tx, {
       tripId,
       actor: actorOf(member),
@@ -307,18 +320,12 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
         description: expense!.description,
         amountCents: expense!.amountCents,
       },
+      changes: [rowChange('expense', expenseId, before, expenseSnap(expense!, rows))],
     })
-    return {
-      expense: expenseJson(expense!, rows),
-      // Only when the patch actually swapped the image out; an unchanged or
-      // absent receiptUrl must leave the stored file alone.
-      replacedReceipt:
-        body.receiptUrl !== undefined && existing.receiptUrl !== body.receiptUrl
-          ? existing.receiptUrl
-          : null,
-    }
+    // A replaced receipt's file stays on disk: undoing this edit points the
+    // expense back at it. Trip delete collects it.
+    return expenseJson(expense!, rows)
   })
-  await unlinkReceipt(replacedReceipt)
   void publishToTrip(tripId, {
     type: 'expense:upsert',
     tripId,
@@ -332,28 +339,25 @@ expensesRouter.delete('/:expenseId', async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
   const expenseId = uuidOr404(req.params.expenseId)
-  const removed = await db.transaction(async (tx) => {
-    // Full returning: the feed entry keeps the deleted row's description.
-    const [deleted] = await tx
-      .delete(expenses)
-      .where(and(eq(expenses.id, expenseId), eq(expenses.tripId, tripId)))
-      .returning()
-    if (!deleted) throw notFound()
+  await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
+    const before = await loadExpenseSnap(tx, tripId, expenseId)
+    if (!before) throw notFound()
+    // The receipt file stays on disk so undoing the delete brings it back;
+    // trip delete collects it.
+    await tx.delete(expenses).where(eq(expenses.id, expenseId))
     await recordChange(tx, {
       tripId,
       actor: actorOf(member),
       type: 'expense.deleted',
-      refId: deleted.id,
+      refId: expenseId,
       payload: {
-        description: deleted.description,
-        amountCents: deleted.amountCents,
+        description: before.description,
+        amountCents: before.amountCents,
       },
+      changes: [rowChange('expense', expenseId, before, null)],
     })
-    return deleted
   })
-  // After the commit: an orphaned file is recoverable, a deleted file whose
-  // transaction then rolled back is not.
-  await unlinkReceipt(removed.receiptUrl)
   void publishToTrip(tripId, {
     type: 'expense:delete',
     tripId,

@@ -5,7 +5,8 @@ import { actorOf, recordChange } from '../activity.js'
 import { db } from '../db/index.js'
 import { charges } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
-import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
+import { currentTripMember, requireRole, uuidOr404 } from '../auth/middleware.js'
+import { chargeSnap, lockTrip, rowChange } from '../history.js'
 import { chargeJson } from '../serialize.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
 import {
@@ -34,6 +35,7 @@ const chargeBodySchema = z
   })
 
 export const chargesRouter: Router = Router({ mergeParams: true })
+chargesRouter.use(requireRole('editor'))
 
 chargesRouter.post('/', async (req, res) => {
   const member = currentTripMember(req)
@@ -41,6 +43,7 @@ chargesRouter.post('/', async (req, res) => {
   const body = chargeBodySchema.parse(req.body)
 
   const created = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const names = await tripMemberNames(tx, tripId)
     const members = new Set(names.keys())
     assertMember(members, body.from, 'from')
@@ -60,6 +63,7 @@ chargesRouter.post('/', async (req, res) => {
       actor: actorOf(member),
       type: 'charge.added',
       refId: charge!.id,
+      changes: [rowChange('charge', charge!.id, null, chargeSnap(charge!))],
       payload: {
         description: charge!.description,
         amountCents: charge!.amountCents,
@@ -98,6 +102,7 @@ chargesRouter.patch('/:chargeId', async (req, res) => {
   const body = chargePatchSchema.parse(req.body)
 
   const updated = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const [existing] = await tx
       .select()
       .from(charges)
@@ -130,6 +135,7 @@ chargesRouter.patch('/:chargeId', async (req, res) => {
       actor: actorOf(member),
       type: 'charge.updated',
       refId: chargeId,
+      changes: [rowChange('charge', chargeId, chargeSnap(existing), chargeSnap(row!))],
       payload: {
         description: row!.description,
         amountCents: row!.amountCents,
@@ -153,6 +159,7 @@ chargesRouter.delete('/:chargeId', async (req, res) => {
   const tripId = member.tripId
   const chargeId = uuidOr404(req.params.chargeId)
   await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const [deleted] = await tx
       .delete(charges)
       .where(and(eq(charges.id, chargeId), eq(charges.tripId, tripId)))
@@ -163,6 +170,7 @@ chargesRouter.delete('/:chargeId', async (req, res) => {
       actor: actorOf(member),
       type: 'charge.deleted',
       refId: deleted.id,
+      changes: [rowChange('charge', deleted.id, chargeSnap(deleted), null)],
       payload: {
         description: deleted.description,
         amountCents: deleted.amountCents,

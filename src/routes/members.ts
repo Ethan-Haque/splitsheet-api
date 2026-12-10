@@ -12,10 +12,17 @@ import {
 } from '../db/schema.js'
 import { actorOf, recordChange } from '../activity.js'
 import { ApiError, isUniqueViolation, notFound, validationError } from '../errors.js'
-import { currentTripMember, currentUser, uuidOr404 } from '../auth/middleware.js'
+import {
+  currentTripMember,
+  currentUser,
+  hasRole,
+  requireRole,
+  uuidOr404,
+} from '../auth/middleware.js'
+import { lockTrip, memberSnap, rowChange } from '../history.js'
 import { PALETTE_SIZE } from '../constants.js'
 import { colorSchema, nameSchema } from '../validation.js'
-import { loadTripJson } from '../serialize.js'
+import { loadTripJson, type PersonJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { evictUserFromTrip } from '../realtime/presence.js'
 import { friendIdsOf } from './friends.js'
@@ -25,10 +32,18 @@ const memberBodySchema = z
     name: nameSchema.optional(),
     userId: z.string().uuid('Unknown user').optional(),
     color: colorSchema.optional(),
+    // Only meaningful with userId: what the added account may do.
+    role: z.enum(['editor', 'viewer']).optional(),
   })
   .refine((b) => (b.name !== undefined) !== (b.userId !== undefined), {
     message: 'Provide exactly one of name or userId',
   })
+
+const rolePatchSchema = z.object({ role: z.enum(['editor', 'viewer']) })
+
+function personJson(row: typeof tripMembers.$inferSelect): PersonJson {
+  return { id: row.id, name: row.name, color: row.color, userId: row.userId, role: row.role }
+}
 
 /** Cycles through the palette by how many members the trip already has. */
 export function nextColor(existingCount: number): number {
@@ -45,6 +60,7 @@ export function leastUsedColor(existing: number[]): number {
 }
 
 export const membersRouter: Router = Router({ mergeParams: true })
+membersRouter.use(requireRole('editor'))
 
 /**
  * Adds a member: either a ghost by `name` (no linked account; claimable later
@@ -59,6 +75,11 @@ membersRouter.post('/', async (req, res) => {
 
   let name = body.name
   if (body.userId !== undefined) {
+    // Pulling an account in grants access, which is the owner's call;
+    // editors may still add placeholders to split with.
+    if (!hasRole(member.role, 'owner')) {
+      throw new ApiError(403, 'Only the trip owner can add people with an account')
+    }
     const friends = await friendIdsOf(db, currentUser(req).id)
     if (!friends.has(body.userId)) {
       throw validationError({ userId: 'Not in your friends list' })
@@ -74,6 +95,7 @@ membersRouter.post('/', async (req, res) => {
   let created
   try {
     created = await db.transaction(async (tx) => {
+      await lockTrip(tx, tripId)
       if (body.userId !== undefined) {
         const [existing] = await tx
           .select({ id: tripMembers.id })
@@ -92,7 +114,7 @@ membersRouter.post('/', async (req, res) => {
           userId: body.userId ?? null,
           name: name!,
           color: body.color ?? leastUsedColor(colors.map((c) => c.color)),
-          role: 'member',
+          role: body.userId !== undefined ? (body.role ?? 'editor') : 'editor',
         })
         .returning()
       await recordChange(tx, {
@@ -101,6 +123,7 @@ membersRouter.post('/', async (req, res) => {
         type: 'member.added',
         refId: inserted!.id,
         payload: { targetName: inserted!.name },
+        changes: [rowChange('member', inserted!.id, null, memberSnap(inserted!))],
       })
       return inserted!
     })
@@ -110,13 +133,7 @@ membersRouter.post('/', async (req, res) => {
     if (isUniqueViolation(err)) throw new ApiError(409, 'Already a member of this trip')
     throw err
   }
-  const person = {
-    id: created.id,
-    name: created.name,
-    color: created.color,
-    userId: created.userId,
-    role: created.role,
-  }
+  const person = personJson(created)
   void publishToTrip(tripId, {
     type: 'member:upsert',
     tripId,
@@ -140,10 +157,49 @@ membersRouter.post('/', async (req, res) => {
   res.status(201).json(person)
 })
 
-membersRouter.delete('/:memberId', async (req, res) => {
+membersRouter.patch('/:memberId', requireRole('owner'), async (req, res) => {
   const caller = currentTripMember(req)
   const tripId = caller.tripId
-  const memberId = uuidOr404(req.params.memberId)
+  const memberId = uuidOr404(req.params.memberId as string)
+  const { role } = rolePatchSchema.parse(req.body)
+
+  const updated = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
+    const [target] = await tx
+      .select()
+      .from(tripMembers)
+      .where(and(eq(tripMembers.id, memberId), eq(tripMembers.tripId, tripId)))
+    if (!target) throw notFound()
+    if (target.role === 'owner') throw new ApiError(409, 'The owner’s role can’t be changed')
+    if (!target.userId) {
+      throw validationError({ role: 'Placeholders have no account to give access to' })
+    }
+    if (target.role === role) return target
+    const [row] = await tx
+      .update(tripMembers)
+      .set({ role })
+      .where(eq(tripMembers.id, memberId))
+      .returning()
+    await recordChange(tx, {
+      tripId,
+      actor: actorOf(caller),
+      type: 'member.role_changed',
+      refId: memberId,
+      payload: { targetName: row!.name, role },
+      changes: [rowChange('member', memberId, memberSnap(target), memberSnap(row!))],
+    })
+    return row!
+  })
+  const person = personJson(updated)
+  // The member themselves is in the trip, so this also re-gates their UI.
+  void publishToTrip(tripId, { type: 'member:upsert', tripId, origin: origin(req), person })
+  res.json(person)
+})
+
+membersRouter.delete('/:memberId', requireRole('owner'), async (req, res) => {
+  const caller = currentTripMember(req)
+  const tripId = caller.tripId
+  const memberId = uuidOr404(req.params.memberId as string)
 
   const [member] = await db
     .select()
@@ -180,6 +236,7 @@ membersRouter.delete('/:memberId', async (req, res) => {
   }
 
   await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     await tx.delete(tripMembers).where(eq(tripMembers.id, memberId))
     await recordChange(tx, {
       tripId,
@@ -187,6 +244,7 @@ membersRouter.delete('/:memberId', async (req, res) => {
       type: 'member.removed',
       refId: memberId,
       payload: { targetName: member.name },
+      changes: [rowChange('member', memberId, memberSnap(member), null)],
     })
   })
   const event = {

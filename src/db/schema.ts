@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigserial,
   check,
   date,
   index,
@@ -128,7 +129,7 @@ export const tripMembers = pgTable(
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     name: text('name').notNull(),
     color: smallint('color').notNull(),
-    role: memberRoleEnum('role').notNull().default('member'),
+    role: memberRoleEnum('role').notNull().default('editor'),
     ...timestamps,
   },
   (t) => [
@@ -274,9 +275,18 @@ export const activityLog = pgTable(
     // Loose pointer to the mutated row; no FK so deletes keep their entry.
     refId: uuid('ref_id'),
     payload: jsonb('payload').notNull(),
+    // Row-level before/after snapshots that make the entry revertible; null
+    // for entries written before history existed.
+    changes: jsonb('changes'),
+    // Commit order within a trip (writers lock the trip row first), which
+    // created_at can't give: it is the transaction start time.
+    seq: bigserial('seq', { mode: 'number' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('activity_log_trip_created_idx').on(t.tripId, t.createdAt)],
+  (t) => [
+    index('activity_log_trip_created_idx').on(t.tripId, t.createdAt),
+    index('activity_log_trip_seq_idx').on(t.tripId, t.seq),
+  ],
 )
 
 /**
@@ -331,6 +341,10 @@ export const tripInvites = pgTable(
     claimMemberId: uuid('claim_member_id').references(() => tripMembers.id, {
       onDelete: 'set null',
     }),
+    // The role granted on accept. The app always sets it; the default only
+    // covers codes minted before roles existed, which kept full edit rights.
+    role: memberRoleEnum('role').notNull().default('editor'),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('trip_invites_code_unique').on(t.code)],

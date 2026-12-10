@@ -1,4 +1,5 @@
 import { and, asc, count, eq, isNull } from 'drizzle-orm'
+import { lockTrip, memberSnap, rowChange } from '../history.js'
 import { Router } from 'express'
 import { recordChange } from '../activity.js'
 import { COVER_GRADIENTS } from '../constants.js'
@@ -17,6 +18,12 @@ export const invitesRouter: Router = Router()
 function validCode(raw: unknown): string {
   if (typeof raw !== 'string' || !raw || raw.length > 100) throw notFound()
   return raw
+}
+
+/** Revoked and expired codes are as dead as missing ones. */
+function assertLive(invite: { expiresAt: Date | null; revokedAt: Date | null }): void {
+  if (invite.revokedAt) throw notFound()
+  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
 }
 
 /** Avatars shown in the preview card; the rest fold into a "+N" chip. */
@@ -51,6 +58,8 @@ invitesRouter.get('/:code', async (req, res) => {
       tripId: tripInvites.tripId,
       claimMemberId: tripInvites.claimMemberId,
       expiresAt: tripInvites.expiresAt,
+      revokedAt: tripInvites.revokedAt,
+      role: tripInvites.role,
       tripName: trips.name,
       location: trips.location,
       startDate: trips.startDate,
@@ -64,7 +73,7 @@ invitesRouter.get('/:code', async (req, res) => {
     .innerJoin(users, eq(users.id, tripInvites.createdBy))
     .where(eq(tripInvites.code, code))
   if (!invite) throw notFound()
-  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
+  assertLive(invite)
 
   const members = await db
     .select({ name: tripMembers.name, color: tripMembers.color })
@@ -96,6 +105,8 @@ invitesRouter.get('/:code', async (req, res) => {
     })),
     invitedBy: firstName(invite.invitedBy),
     claimName,
+    // So the join screen can say up front whether this is view-only.
+    role: invite.role,
     expiresAt: invite.expiresAt,
   })
 })
@@ -111,9 +122,10 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
 
   const [invite] = await db.select().from(tripInvites).where(eq(tripInvites.code, code))
   if (!invite) throw notFound()
-  if (invite.expiresAt && invite.expiresAt.getTime() <= Date.now()) throw notFound()
+  assertLive(invite)
 
   const trip = await db.transaction(async (tx) => {
+    await lockTrip(tx, invite.tripId)
     const [existing] = await tx
       .select({ id: tripMembers.id })
       .from(tripMembers)
@@ -124,16 +136,24 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
     if (existing) return loadTripJson(tx, invite.tripId)
 
     let memberColor: number | null = null
+    let change
     if (invite.claimMemberId) {
       // Guarded update: only claims while the row is still a ghost, so a
       // concurrent accept cannot steal an already-claimed member. The ghost's
       // placeholder name (often an email) gives way to the account's name.
-      const [updated] = await tx
-        .update(tripMembers)
-        .set({ userId: user.id, name: user.displayName })
+      const [ghost] = await tx
+        .select()
+        .from(tripMembers)
         .where(and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)))
-        .returning({ id: tripMembers.id, color: tripMembers.color })
-      memberColor = updated?.color ?? null
+      if (ghost) {
+        const [updated] = await tx
+          .update(tripMembers)
+          .set({ userId: user.id, name: user.displayName, role: invite.role })
+          .where(eq(tripMembers.id, ghost.id))
+          .returning()
+        memberColor = updated!.color
+        change = rowChange('member', ghost.id, memberSnap(ghost), memberSnap(updated!))
+      }
     }
     if (memberColor === null) {
       const [{ value: memberCount }] = (await tx
@@ -141,13 +161,17 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
         .from(tripMembers)
         .where(eq(tripMembers.tripId, invite.tripId))) as [{ value: number }]
       memberColor = nextColor(memberCount)
-      await tx.insert(tripMembers).values({
-        tripId: invite.tripId,
-        userId: user.id,
-        name: user.displayName,
-        color: memberColor,
-        role: 'member',
-      })
+      const [inserted] = await tx
+        .insert(tripMembers)
+        .values({
+          tripId: invite.tripId,
+          userId: user.id,
+          name: user.displayName,
+          color: memberColor,
+          role: invite.role,
+        })
+        .returning()
+      change = rowChange('member', inserted!.id, null, memberSnap(inserted!))
     }
     // The membership set changed (claim or insert), so other members' polls
     // must pick it up. The idempotent early return above deliberately skips this.
@@ -155,6 +179,8 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
       tripId: invite.tripId,
       actor: { userId: user.id, name: user.displayName, color: memberColor },
       type: 'member.joined',
+      // Logged for the record only: history never touches account members.
+      changes: change ? [change] : [],
     })
     return loadTripJson(tx, invite.tripId)
   })

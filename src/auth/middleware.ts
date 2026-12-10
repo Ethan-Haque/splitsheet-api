@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { NextFunction, Request, Response } from 'express'
 import { db } from '../db/index.js'
+import { MEMBER_ROLES, type MemberRole } from '../constants.js'
 import { tripMembers } from '../db/schema.js'
 import { ApiError, notFound } from '../errors.js'
 import { readSessionCookie, validateSessionToken, type SessionUser } from './sessions.js'
@@ -67,4 +68,25 @@ export async function withTripMember(
 export function currentTripMember(req: Request): TripMember {
   if (!req.tripMember) throw notFound()
   return req.tripMember
+}
+
+/** True if `role` grants at least the powers of `min`. */
+export function hasRole(role: MemberRole, min: MemberRole): boolean {
+  return MEMBER_ROLES.indexOf(role) >= MEMBER_ROLES.indexOf(min)
+}
+
+/**
+ * Route middleware after `withTripMember`: 403 below `min`. Membership is
+ * already established here, so the 403 leaks nothing a 404 would hide.
+ */
+export function requireRole(min: Exclude<MemberRole, 'viewer'>) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!hasRole(currentTripMember(req).role, min)) {
+      throw new ApiError(
+        403,
+        min === 'owner' ? 'Only the trip owner can do that' : 'You have view-only access',
+      )
+    }
+    next()
+  }
 }

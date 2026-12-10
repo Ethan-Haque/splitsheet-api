@@ -5,7 +5,8 @@ import { actorOf, recordChange } from '../activity.js'
 import { db } from '../db/index.js'
 import { settlements } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
-import { currentTripMember, uuidOr404 } from '../auth/middleware.js'
+import { currentTripMember, requireRole, uuidOr404 } from '../auth/middleware.js'
+import { settlementSnap, lockTrip, rowChange } from '../history.js'
 import { settlementJson } from '../serialize.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
 import {
@@ -35,6 +36,7 @@ const settlementBodySchema = z
   })
 
 export const settlementsRouter: Router = Router({ mergeParams: true })
+settlementsRouter.use(requireRole('editor'))
 
 settlementsRouter.post('/', async (req, res) => {
   const member = currentTripMember(req)
@@ -42,6 +44,7 @@ settlementsRouter.post('/', async (req, res) => {
   const body = settlementBodySchema.parse(req.body)
 
   const created = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const names = await tripMemberNames(tx, tripId)
     const members = new Set(names.keys())
     assertMember(members, body.from, 'from')
@@ -62,6 +65,7 @@ settlementsRouter.post('/', async (req, res) => {
       actor: actorOf(member),
       type: 'settlement.added',
       refId: settlement!.id,
+      changes: [rowChange('settlement', settlement!.id, null, settlementSnap(settlement!))],
       payload: {
         ...(settlement!.note ? { description: settlement!.note } : {}),
         amountCents: settlement!.amountCents,
@@ -101,6 +105,7 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
   const body = settlementPatchSchema.parse(req.body)
 
   const updated = await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const [existing] = await tx
       .select()
       .from(settlements)
@@ -134,6 +139,9 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
       actor: actorOf(member),
       type: 'settlement.updated',
       refId: settlementId,
+      changes: [
+        rowChange('settlement', settlementId, settlementSnap(existing), settlementSnap(row!)),
+      ],
       payload: {
         ...(row!.note ? { description: row!.note } : {}),
         amountCents: row!.amountCents,
@@ -157,6 +165,7 @@ settlementsRouter.delete('/:settlementId', async (req, res) => {
   const tripId = member.tripId
   const settlementId = uuidOr404(req.params.settlementId)
   await db.transaction(async (tx) => {
+    await lockTrip(tx, tripId)
     const [deleted] = await tx
       .delete(settlements)
       .where(and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)))
@@ -167,6 +176,7 @@ settlementsRouter.delete('/:settlementId', async (req, res) => {
       actor: actorOf(member),
       type: 'settlement.deleted',
       refId: deleted.id,
+      changes: [rowChange('settlement', deleted.id, settlementSnap(deleted), null)],
       payload: {
         ...(deleted.note ? { description: deleted.note } : {}),
         amountCents: deleted.amountCents,

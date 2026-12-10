@@ -20,7 +20,7 @@ describe('trip members', () => {
       name: 'Leo',
       color: 2,
       userId: null,
-      role: 'member',
+      role: 'editor',
     })
 
     const priya = await user.agent
@@ -45,7 +45,7 @@ describe('trip members', () => {
       name: 'Leo',
       color: 2,
       userId: leo.id,
-      role: 'member',
+      role: 'editor',
     })
 
     // The linked member now sees the trip themselves.

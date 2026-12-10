@@ -4,7 +4,14 @@ import { describe, expect, it } from 'vitest'
 import { COVER_GRADIENTS } from '../src/constants.js'
 import { db } from '../src/db/index.js'
 import { tripInvites } from '../src/db/schema.js'
-import { app, createTrip, createTripWithGhosts, registerUser, validExpense } from './helpers.js'
+import {
+  app,
+  createTrip,
+  createTripWithGhosts,
+  joinAs,
+  registerUser,
+  validExpense,
+} from './helpers.js'
 
 describe('invites', () => {
   it('grants trip access on acceptance as a new member', async () => {
@@ -25,9 +32,10 @@ describe('invites', () => {
 
     const bobTrips = await bob.agent.get('/api/trips')
     expect(bobTrips.body).toHaveLength(1)
-    // Bob can now write to the trip.
+    // A plain link grants view-only access by default.
+    expect(accepted.body.people.find((p: { name: string }) => p.name === 'Bob').role).toBe('viewer')
     const patch = await bob.agent.patch(`/api/trips/${trip.id}`).send({ name: 'Ours' })
-    expect(patch.status).toBe(200)
+    expect(patch.status).toBe(403)
   })
 
   it('claims the targeted ghost member, attaching their expense history', async () => {
@@ -166,6 +174,7 @@ describe('invites', () => {
       members: [{ name: 'Alice', color: trip.people[0]!.color }],
       invitedBy: 'Alice',
       claimName: null,
+      role: 'viewer',
       expiresAt: invite.body.expiresAt,
     })
   })
@@ -246,5 +255,54 @@ describe('invites', () => {
       expect(res.status).toBe(404)
       expect(res.body).toEqual({ error: 'Not found' })
     }
+  })
+})
+
+describe('invite revocation', () => {
+  it('lists live links to the owner and kills a revoked one', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const viewerLink = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+    const editorLink = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ role: 'editor', expiresInDays: 7 })
+
+    const listed = await alice.agent.get(`/api/trips/${trip.id}/invites`)
+    expect(listed.status).toBe(200)
+    expect(listed.body.items.map((i: { code: string; role: string }) => [i.code, i.role])).toEqual([
+      [editorLink.body.code, 'editor'],
+      [viewerLink.body.code, 'viewer'],
+    ])
+
+    const revoked = await alice.agent.delete(
+      `/api/trips/${trip.id}/invites/${viewerLink.body.code}`,
+    )
+    expect(revoked.status).toBe(204)
+    // Twice is a 404: there is no longer a live link by that code.
+    expect(
+      (await alice.agent.delete(`/api/trips/${trip.id}/invites/${viewerLink.body.code}`)).status,
+    ).toBe(404)
+
+    const after = await alice.agent.get(`/api/trips/${trip.id}/invites`)
+    expect(after.body.items).toHaveLength(1)
+    expect((await request(app).get(`/api/invites/${viewerLink.body.code}`)).status).toBe(404)
+    const bob = await registerUser('Bob')
+    expect((await bob.agent.post(`/api/invites/${viewerLink.body.code}/accept`)).status).toBe(404)
+    expect((await bob.agent.get('/api/trips')).body).toEqual([])
+  })
+
+  it('only lets the owner revoke, and only links of their own trip', async () => {
+    const alice = await registerUser('Alice')
+    const trip = await createTrip(alice)
+    const other = await createTrip(alice, { name: 'Other' })
+    const link = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+
+    expect(
+      (await alice.agent.delete(`/api/trips/${other.id}/invites/${link.body.code}`)).status,
+    ).toBe(404)
+    const { user: editor } = await joinAs(alice, trip.id, 'editor')
+    expect(
+      (await editor.agent.delete(`/api/trips/${trip.id}/invites/${link.body.code}`)).status,
+    ).toBe(403)
   })
 })
