@@ -61,6 +61,28 @@ export const registerLimiter = limiter(
 )
 
 /**
+ * Resend-verification and forgot-password each put mail in someone's inbox on
+ * an anonymous request; without a cap they're a free way to flood an address.
+ * One store shared by both, so alternating routes doesn't double the budget.
+ */
+export const emailLimiter = limiter(
+  15 * 60_000,
+  5,
+  'Too many emails requested. Try again in a few minutes.',
+)
+
+/**
+ * Owners can send invites to any address they type, so bound how many per
+ * account; applied only when the request actually sends mail.
+ */
+export const inviteEmailLimiter = limiter(
+  60 * 60_000,
+  30,
+  'Too many invite emails sent. Try again later.',
+  true,
+)
+
+/**
  * Add-by-email necessarily confirms whether an address has an account (see the
  * note on POST /api/friends). That disclosure is fine one lookup at a time and
  * not fine at scraping speed, so the rate is what gets bounded. Keyed per

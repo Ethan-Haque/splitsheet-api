@@ -23,6 +23,14 @@ container exits non-zero and Coolify keeps the previous deployment running.
    | `NODE_ENV`      | `production` (enables the `Secure` cookie flag)                                 |
    | `CORS_ORIGIN`   | `https://trip.ethanhaque.ca` (exact origins, comma-separated, no trailing slash) |
    | `COOKIE_DOMAIN` | `.ethanhaque.ca`                                                                |
+   | `APP_URL`       | `https://trip.ethanhaque.ca` (the frontend email links open)                    |
+   | `MAILEROO_API_KEY` | Maileroo sending key (the API refuses to start in production without one)    |
+
+   Mail goes out as `MAIL_FROM_NAME <MAIL_FROM_ADDRESS>`, defaulting to
+   `Splitsheet <trip@ethanhaque.ca>`. In Maileroo, add `ethanhaque.ca` as a
+   sending domain and publish the SPF/DKIM records it gives you **before**
+   deploying — until then verification emails won't arrive and nobody new can
+   sign up. Create the sending key under Domains → Sending Keys.
 
    `PORT` defaults to 4000; `COOKIE_SAMESITE` defaults to `lax` (only override
    if the frontend ever moves to a different registrable domain).

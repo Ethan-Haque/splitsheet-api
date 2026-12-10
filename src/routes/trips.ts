@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { and, count, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
-import { Router } from 'express'
+import { Router, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { activityItemJson, actorOf, recordChange } from '../activity.js'
 import {
@@ -27,7 +27,9 @@ import { lockTrip, receiptUrlsIn, rowChange, tripSnap, type RowChange } from '..
 import { loadTripJson, loadTripSummariesJson, loadUserTripsJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { RECEIPT_URL_PREFIX, receiptUpload, unlinkReceipts } from '../storage.js'
-import { receiptUploadLimiter } from '../middleware/rate-limit.js'
+import { appLink, sendMail } from '../mail/index.js'
+import { addedToTripMail, tripInviteMail } from '../mail/templates.js'
+import { inviteEmailLimiter, receiptUploadLimiter } from '../middleware/rate-limit.js'
 import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { parseLimit } from './activity.js'
@@ -120,7 +122,7 @@ tripsRouter.post('/', async (req, res) => {
   const today = new Date().toISOString().slice(0, 10)
 
   const memberUserIds = body.memberUserIds ?? []
-  let linkedMembers: { id: string; displayName: string }[] = []
+  let linkedMembers: { id: string; email: string; displayName: string }[] = []
   if (memberUserIds.length > 0) {
     if (memberUserIds.includes(user.id)) {
       throw validationError({ memberUserIds: 'You are already on the trip' })
@@ -135,7 +137,7 @@ tripsRouter.post('/', async (req, res) => {
       })
     }
     linkedMembers = await db
-      .select({ id: users.id, displayName: users.displayName })
+      .select({ id: users.id, email: users.email, displayName: users.displayName })
       .from(users)
       .where(inArray(users.id, memberUserIds))
   }
@@ -212,6 +214,11 @@ tripsRouter.post('/', async (req, res) => {
       origin: origin(req),
       trip: created,
     })
+    sendMail(
+      { email: friend.email, name: friend.displayName },
+      addedToTripMail(user.displayName, created.name, appLink(`/trips/${created.id}`)),
+      'added-to-trip',
+    )
   }
   res.status(201).json(created)
 })
@@ -361,15 +368,37 @@ const inviteBodySchema = z
     expiresInDays: z.number().int().positive().max(365).optional(),
     claimMemberId: z.string().uuid('Unknown member').optional(),
     role: z.enum(['editor', 'viewer']).optional(),
+    // Also email the link here. The code still comes back for copy-paste.
+    email: z.string().trim().toLowerCase().email('Enter a valid email').max(254).optional(),
   })
   .optional()
 
+/** Spends the invite-email budget only on requests that actually send mail. */
+const limitIfEmailing: RequestHandler = (req, res, next) => {
+  const body = req.body as { email?: unknown } | undefined
+  if (body?.email === undefined) {
+    next()
+    return
+  }
+  void inviteEmailLimiter(req, res, next)
+}
+
+async function emailInvite(
+  tripId: string,
+  inviterName: string,
+  email: string,
+  code: string,
+): Promise<void> {
+  const [trip] = await db.select({ name: trips.name }).from(trips).where(eq(trips.id, tripId))
+  sendMail({ email }, tripInviteMail(inviterName, trip!.name, appLink(`/join/${code}`)), 'invite')
+}
+
 /**
- * The owner mints join codes; codes are copy-paste (no email sending). Plain
- * links default to view-only so a leaked link can't be used to edit; claim
- * links stand in for someone already on the sheet, so they default to editor.
+ * The owner mints join codes, optionally emailing one. Plain links default to
+ * view-only so a leaked link can't be used to edit; claim links stand in for
+ * someone already on the sheet, so they default to editor.
  */
-tripRouter.post('/invites', requireRole('owner'), async (req, res) => {
+tripRouter.post('/invites', requireRole('owner'), limitIfEmailing, async (req, res) => {
   const member = currentTripMember(req)
   const user = currentUser(req)
   const body = inviteBodySchema.parse(req.body ?? {}) ?? {}
@@ -402,10 +431,41 @@ tripRouter.post('/invites', requireRole('owner'), async (req, res) => {
       expiresAt,
       claimMemberId: body.claimMemberId ?? null,
       role: body.role ?? (body.claimMemberId ? 'editor' : 'viewer'),
+      email: body.email ?? null,
     })
     .returning()
-  res.status(201).json({ code: invite!.code, expiresAt: invite!.expiresAt, role: invite!.role })
+  if (body.email) await emailInvite(member.tripId, user.displayName, body.email, invite!.code)
+  res.status(201).json({
+    code: invite!.code,
+    expiresAt: invite!.expiresAt,
+    role: invite!.role,
+    email: invite!.email,
+  })
 })
+
+tripRouter.post(
+  '/invites/:code/resend',
+  requireRole('owner'),
+  inviteEmailLimiter,
+  async (req, res) => {
+    const tripId = currentTripMember(req).tripId
+    const [invite] = await db
+      .select({ code: tripInvites.code, email: tripInvites.email })
+      .from(tripInvites)
+      .where(
+        and(
+          eq(tripInvites.code, req.params.code as string),
+          eq(tripInvites.tripId, tripId),
+          isNull(tripInvites.revokedAt),
+          or(isNull(tripInvites.expiresAt), gt(tripInvites.expiresAt, new Date())),
+        ),
+      )
+    if (!invite) throw notFound()
+    if (!invite.email) throw new ApiError(400, 'This link was never emailed')
+    await emailInvite(tripId, currentUser(req).displayName, invite.email, invite.code)
+    res.status(204).end()
+  },
+)
 
 /** Links that still work: not revoked and not expired, newest first. */
 tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
@@ -414,6 +474,7 @@ tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
     .select({
       code: tripInvites.code,
       role: tripInvites.role,
+      email: tripInvites.email,
       expiresAt: tripInvites.expiresAt,
       createdAt: tripInvites.createdAt,
       claimMemberId: tripInvites.claimMemberId,
@@ -434,6 +495,7 @@ tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
     items: rows.map((r) => ({
       code: r.code,
       role: r.role,
+      email: r.email,
       expiresAt: r.expiresAt,
       createdAt: r.createdAt,
       // Only while the placeholder is still unclaimed; after that the link

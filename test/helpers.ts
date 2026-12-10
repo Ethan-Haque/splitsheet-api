@@ -1,6 +1,7 @@
 import request, { type Agent } from 'supertest'
 import { expect } from 'vitest'
 import { buildApp } from '../src/app.js'
+import { sentMail } from '../src/mail/index.js'
 import type { TripJson } from '../src/serialize.js'
 
 export const app = buildApp()
@@ -14,14 +15,33 @@ export type TestUser = {
   displayName: string
 }
 
-/** Registers a fresh user and returns a cookie-persisting supertest agent. */
+/** The newest mail sent to `email`; fails the test if there is none. */
+export function lastMailTo(email: string) {
+  const mail = [...sentMail].reverse().find((m) => m.to === email)
+  expect(mail, `mail to ${email}`).toBeDefined()
+  return mail!
+}
+
+/** The `name` query parameter of the first app link in `email`'s newest mail. */
+export function linkParam(email: string, name: string): string {
+  const url = /https?:\/\/\S+/.exec(lastMailTo(email).plain)?.[0]
+  expect(url).toBeDefined()
+  return new URL(url!).searchParams.get(name)!
+}
+
+/**
+ * Registers a fresh user, follows the emailed verification link, and returns
+ * a cookie-persisting supertest agent signed in as them.
+ */
 export async function registerUser(displayName = 'Test User'): Promise<TestUser> {
   const agent = request.agent(app)
   const email = `user${++userSeq}-${Date.now()}@example.com`
-  const res = await agent
+  const reg = await agent
     .post('/api/auth/register')
     .send({ email, password: 'password-123', displayName })
-  expect(res.status).toBe(201)
+  expect(reg.status).toBe(202)
+  const res = await agent.post('/api/auth/verify-email').send({ token: linkParam(email, 'token') })
+  expect(res.status).toBe(200)
   return { agent, id: res.body.id, email, displayName }
 }
 

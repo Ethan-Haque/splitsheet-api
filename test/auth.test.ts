@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { sweepExpiredSessions } from '../src/auth/sessions.js'
 import { db } from '../src/db/index.js'
 import { sessions } from '../src/db/schema.js'
-import { app, registerUser } from './helpers.js'
+import { app, linkParam, registerUser } from './helpers.js'
 
 describe('session sweep', () => {
   it('deletes expired rows and leaves live ones', async () => {
@@ -31,22 +31,29 @@ describe('session sweep', () => {
 })
 
 describe('auth', () => {
-  it('register → me → logout → me round-trip', async () => {
+  it('register → verify → me → logout → me round-trip', async () => {
     const agent = request.agent(app)
 
     const reg = await agent
       .post('/api/auth/register')
       .send({ email: 'Ada@Example.com', password: 'password-123', displayName: 'Ada' })
-    expect(reg.status).toBe(201)
-    expect(reg.body).toEqual({
+    expect(reg.status).toBe(202)
+    expect(reg.body).toEqual({ email: 'ada@example.com' }) // normalized lowercase
+    expect((await agent.get('/api/auth/me')).status).toBe(401)
+
+    const verified = await agent
+      .post('/api/auth/verify-email')
+      .send({ token: linkParam('ada@example.com', 'token') })
+    expect(verified.status).toBe(200)
+    expect(verified.body).toEqual({
       id: expect.any(String),
-      email: 'ada@example.com', // normalized lowercase
+      email: 'ada@example.com',
       displayName: 'Ada',
     })
 
     const me = await agent.get('/api/auth/me')
     expect(me.status).toBe(200)
-    expect(me.body).toEqual(reg.body)
+    expect(me.body).toEqual(verified.body)
 
     const logout = await agent.post('/api/auth/logout')
     expect(logout.status).toBe(204)
@@ -55,10 +62,13 @@ describe('auth', () => {
     expect(meAfter.status).toBe(401)
   })
 
-  it('sets an httpOnly lax session cookie', async () => {
-    const res = await request(app)
+  it('sets an httpOnly lax session cookie once verified', async () => {
+    await request(app)
       .post('/api/auth/register')
       .send({ email: 'cookie@example.com', password: 'password-123', displayName: 'C' })
+    const res = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: linkParam('cookie@example.com', 'token') })
     const cookie = res.headers['set-cookie']?.[0] ?? ''
     expect(cookie).toMatch(/^session=/)
     expect(cookie).toMatch(/HttpOnly/i)

@@ -8,6 +8,7 @@ import {
   expenses,
   settlements,
   tripMembers,
+  trips,
   users,
 } from '../db/schema.js'
 import { actorOf, recordChange } from '../activity.js'
@@ -22,6 +23,8 @@ import {
 import { lockTrip, memberSnap, rowChange } from '../history.js'
 import { PALETTE_SIZE } from '../constants.js'
 import { colorSchema, nameSchema } from '../validation.js'
+import { appLink, sendMail } from '../mail/index.js'
+import { addedToTripMail } from '../mail/templates.js'
 import { loadTripJson, type PersonJson } from '../serialize.js'
 import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { evictUserFromTrip } from '../realtime/presence.js'
@@ -74,6 +77,7 @@ membersRouter.post('/', async (req, res) => {
   const body = memberBodySchema.parse(req.body)
 
   let name = body.name
+  let target: { email: string; displayName: string } | undefined
   if (body.userId !== undefined) {
     // Pulling an account in grants access, which is the owner's call;
     // editors may still add placeholders to split with.
@@ -84,8 +88,8 @@ membersRouter.post('/', async (req, res) => {
     if (!friends.has(body.userId)) {
       throw validationError({ userId: 'Not in your friends list' })
     }
-    const [target] = await db
-      .select({ displayName: users.displayName })
+    ;[target] = await db
+      .select({ email: users.email, displayName: users.displayName })
       .from(users)
       .where(eq(users.id, body.userId))
     if (!target) throw validationError({ userId: 'Unknown user' })
@@ -153,6 +157,12 @@ membersRouter.post('/', async (req, res) => {
         })
       })
       .catch((err: unknown) => req.log.error({ err, tripId }, 'Failed to send trip snapshot'))
+    const [trip] = await db.select({ name: trips.name }).from(trips).where(eq(trips.id, tripId))
+    sendMail(
+      { email: target!.email, name: target!.displayName },
+      addedToTripMail(currentUser(req).displayName, trip!.name, appLink(`/trips/${tripId}`)),
+      'added-to-trip',
+    )
   }
   res.status(201).json(person)
 })

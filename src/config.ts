@@ -41,4 +41,16 @@ export const config = {
   // resolve against the process cwd; mount a volume here in production.
   uploadsDir: path.resolve(process.env.UPLOADS_DIR ?? 'uploads'),
   maxReceiptBytes: Number(process.env.MAX_RECEIPT_BYTES ?? 5 * 1024 * 1024),
+  // Without a key outside production, mail goes to the log instead — dev
+  // flows stay clickable without anyone's inbox. Production refuses to boot
+  // without one, since registration can't complete if verification never sends.
+  mailerooApiKey:
+    nodeEnv === 'production'
+      ? required('MAILEROO_API_KEY', process.env.MAILEROO_API_KEY)
+      : process.env.MAILEROO_API_KEY,
+  mailFromAddress: process.env.MAIL_FROM_ADDRESS ?? 'trip@ethanhaque.ca',
+  mailFromName: process.env.MAIL_FROM_NAME ?? 'Splitsheet',
+  // The frontend that email links open. CORS_ORIGIN can't stand in for it:
+  // it lists every frontend, and a link has to pick one.
+  appUrl: (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, ''),
 } as const

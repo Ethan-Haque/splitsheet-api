@@ -40,6 +40,8 @@ export const users = pgTable(
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
     displayName: text('display_name').notNull(),
+    // Null until the emailed link is followed; login refuses unverified accounts.
+    emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('users_email_unique').on(t.email)],
@@ -61,6 +63,30 @@ export const sessions = pgTable(
   (t) => [
     uniqueIndex('sessions_token_hash_unique').on(t.tokenHash),
     index('sessions_user_id_idx').on(t.userId),
+  ],
+)
+
+export const emailTokenPurposeEnum = pgEnum('email_token_purpose', ['verify', 'reset'])
+
+// Single-use links sent by email. Like sessions, only the token's SHA-256 is
+// stored, so a database leak can't be replayed into account takeover.
+export const emailTokens = pgTable(
+  'email_tokens',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: emailTokenPurposeEnum('purpose').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('email_tokens_token_hash_unique').on(t.tokenHash),
+    index('email_tokens_user_purpose_idx').on(t.userId, t.purpose),
   ],
 )
 
@@ -344,6 +370,8 @@ export const tripInvites = pgTable(
     // The role granted on accept. The app always sets it; the default only
     // covers codes minted before roles existed, which kept full edit rights.
     role: memberRoleEnum('role').notNull().default('editor'),
+    // Where the link was emailed, if it was; resend goes back to the same address.
+    email: text('email'),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ...timestamps,
   },

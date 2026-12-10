@@ -1,4 +1,5 @@
 import { buildApp } from './app.js'
+import { sweepExpiredEmailTokens } from './auth/email-tokens.js'
 import { startSessionSweep } from './auth/sessions.js'
 import { config } from './config.js'
 import { pool } from './db/index.js'
@@ -16,7 +17,7 @@ try {
 
 const app = buildApp()
 
-startSessionSweep()
+startSessionSweep({ email_tokens: sweepExpiredEmailTokens })
 
 const server = app.listen(config.port, () => {
   logger.info({ port: config.port }, 'SplitSheet API listening')

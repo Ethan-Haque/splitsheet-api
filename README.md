@@ -6,7 +6,8 @@ API responses match the frontend's existing TypeScript types (`lib/expense-data.
 
 ## Features
 
-- **Shared trips** with per-trip members and copy-paste invite codes the owner can list and revoke.
+- **Shared trips** with per-trip members and invite links the owner can copy or have emailed, list and revoke.
+- **Email** via Maileroo: sign-up requires confirming your address, forgotten passwords reset by emailed link, invites go straight to the invitee, and friends hear when they're added to a trip.
 - **Roles**: a viewer reads and comments; an editor also adds, edits and deletes expenses, charges and payments; the owner also manages trip settings, people, roles, invites and history. Plain invite links grant view-only by default; claim links grant edit. Checked server-side on every route (403).
 - **Revision history**: every mutation stores row-level before/after snapshots. The owner can undo one change or restore the whole sheet to any earlier point; each undo or restore is itself an entry, so it can be reversed. History never changes who has access: rows of members with an account are left alone, and a removed account that restored money rows need comes back only as a placeholder.
 - **Ghost members** — people on a trip without an account. An invite can target one, so when they sign up their whole expense history attaches to the new account.
@@ -53,7 +54,8 @@ so both can run against this API at once.
 
 - `src/app.ts` — Express app factory (exported for tests); `src/index.ts` boots it.
 - `src/db/schema.ts` — Drizzle schema; migrations in `drizzle/`. UUID PKs, timestamptz `created_at`/`updated_at`, snake_case.
-- `src/auth/` — argon2 password hashing; DB-backed sessions (random 256-bit token, only its SHA-256 stored) in an `httpOnly` + `SameSite=Lax` cookie with a sliding 30-day expiry; `requireUser` and `requireTripMember` guards.
+- `src/auth/` — argon2 password hashing; DB-backed sessions (random 256-bit token, only its SHA-256 stored) in an `httpOnly` + `SameSite=Lax` cookie with a sliding 30-day expiry; `requireUser` and `requireTripMember` guards. `email-tokens.ts` holds the single-use verify (24 h) and reset (1 h) links, hashed the same way.
+- `src/mail/` — transactional email through [Maileroo](https://maileroo.com)'s HTTP API: email verification, password reset, trip invites, and "added to a trip" notices. `templates.ts` escapes every user-typed value. Sends are fire-and-forget (logged on failure, never awaited by the response). Without `MAILEROO_API_KEY` outside production, messages are written to the log instead, links included; under tests they're captured in memory (`sentMail`).
 - `src/routes/` — trips, members, expenses, charges, settlements, comments, invites, friends, activity; every body validated with zod (400s carry field-level errors as `{ error, fields }`).
 - `src/serialize.ts` — DB rows → frontend `Trip` JSON. **Money is stored as integer cents** and converted to/from float dollars at the API boundary; the DB stores an ISO currency code (`USD`) and serves the symbol. Budgets follow the same rule.
 - `src/storage.ts` — multer receipt uploads. Stored filenames are random UUIDs with the extension derived from an allowlisted mimetype (JPEG/PNG/WebP, 5 MB default). Files are served straight from `/uploads`, so **the URL is the capability** — there is no per-file authorization check, and an unguessable name is what keeps a receipt private. Good enough for receipt images; anything more sensitive would need the files behind a signed URL or an authorizing route.
@@ -63,7 +65,7 @@ so both can run against this API at once.
 ### Data model notes
 
 - `trip_members` replaces the frontend's embedded `Person`; the member row id **is** `Person.id`. `user_id` is nullable — null means a **ghost member** (someone on the trip without an account).
-- Invites: `POST /api/trips/:tripId/invites` returns a copy-paste join code (no email sending). If the invite carries `claimMemberId`, the accepting user claims that ghost row, so its expense history attaches to their account.
+- Invites: `POST /api/trips/:tripId/invites` returns a join code, and with `email` also emails the link (`trip_invites.email` records where, for resend). If the invite carries `claimMemberId`, the accepting user claims that ghost row, so its expense history attaches to their account.
 - Expenses carry `splitMode: 'equal' | 'shares' | 'exact'` with optional per-participant `splits` (integer share weights, or exact dollars that must sum to the total — validated in `src/routes/expenses.ts`). The payer is credited the full amount and need not be a participant, mirroring the frontend's `computeBalances`.
 - Friendships are mutual and immediate (befriend by email, no request/accept step); friends can be added to trips as account-linked members.
 - Budgets are stored in cents like every other amount: `budget_cents` plus a `category_budgets` JSONB map. `PATCH` accepts `budget: null` to clear it; `categoryBudgets` replaces the whole map rather than merging.
@@ -72,11 +74,19 @@ so both can run against this API at once.
 
 ## API
 
-All routes are JSON and require the session cookie except `POST /api/auth/register|login`, `GET /api/invites/:code`, and `GET /api/health`.
+All routes are JSON and require the session cookie except `POST /api/auth/register|login|verify-email|resend-verification|forgot-password|reset-password`, `GET /api/invites/:code`, and `GET /api/health`.
 
 ```
-POST   /api/auth/register            {email, password, displayName}
-POST   /api/auth/login               {email, password}
+POST   /api/auth/register            {email, password, displayName, next?} → 202 {email}. No
+                                     session: emails a verify link (next = same-site path the
+                                     link returns to, e.g. /join/<code>)
+POST   /api/auth/login               {email, password}. 403 {code: 'email_unverified'} for a
+                                     correct password on an unverified account
+POST   /api/auth/verify-email        {token} → the user, signed in
+POST   /api/auth/resend-verification {email} → 204 whether or not the account exists
+POST   /api/auth/forgot-password     {email} → 204 whether or not the account exists
+POST   /api/auth/reset-password      {token, password} → the user, signed in; every other
+                                     session is revoked
 POST   /api/auth/logout
 GET    /api/auth/me
 
@@ -139,9 +149,10 @@ POST   /api/trips/:id/history/restore       owner only. {activityId, position?: 
                                      puts the sheet back as it was right after (or before)
                                      the entry. → the whole Trip
 
-POST   /api/trips/:id/invites        owner only. {expiresInDays?, claimMemberId?, role?}
-                                     → {code, expiresAt, role}. role defaults to viewer, or
-                                     editor for a claim link
+POST   /api/trips/:id/invites        owner only. {expiresInDays?, claimMemberId?, role?, email?}
+                                     → {code, expiresAt, role, email}. role defaults to viewer,
+                                     or editor for a claim link. email also mails the link
+POST   /api/trips/:id/invites/:code/resend  owner only. Re-mails an emailed link
 GET    /api/trips/:id/invites        owner only. Live (unrevoked, unexpired) links
 DELETE /api/trips/:id/invites/:code  owner only. Revokes; preview and accept then 404
 GET    /api/invites/:code            public preview card: {tripName, location, startDate,
@@ -168,7 +179,7 @@ Presence is separate and deliberately ephemeral: clients POST a heartbeat to `/a
 
 ## Hardening
 
-- **Rate limiting** (`src/middleware/rate-limit.ts`): per-IP limits on `POST /api/auth/login` (10 per 15 min) and `POST /api/auth/register` (5 per hour). `POST /api/friends` and `/api/friends/lookup` share a per-account budget (30 per 15 min): both necessarily confirm whether an email has an account, which is fine one lookup at a time and not fine at scraping speed, so the rate is what gets bounded. `POST /api/trips/:id/receipts` is capped per account too (60 per 15 min) — it is the only route that writes to disk, and membership alone is not a budget. All return the same `{ error }` shape as every other error. Counts are in-memory — enough for a single container; a second replica would need a shared store. Off by default under tests; `test/rate-limit.test.ts` switches enforcement on to assert the limits themselves.
+- **Rate limiting** (`src/middleware/rate-limit.ts`): per-IP limits on `POST /api/auth/login` (10 per 15 min) and `POST /api/auth/register` (5 per hour). `resend-verification` and `forgot-password` share one per-IP budget (5 per 15 min) since each puts mail in an inbox on an anonymous request, and invite emails are capped per account (30 per hour; links without an email don't count). `POST /api/friends` and `/api/friends/lookup` share a per-account budget (30 per 15 min): both necessarily confirm whether an email has an account, which is fine one lookup at a time and not fine at scraping speed, so the rate is what gets bounded. `POST /api/trips/:id/receipts` is capped per account too (60 per 15 min) — it is the only route that writes to disk, and membership alone is not a budget. All return the same `{ error }` shape as every other error. Counts are in-memory — enough for a single container; a second replica would need a shared store. Off by default under tests; `test/rate-limit.test.ts` switches enforcement on to assert the limits themselves.
 - **Uploads** (`src/storage.ts`): receipts are capped at 5 MB (`MAX_RECEIPT_BYTES`) and restricted to JPEG/PNG/WebP; a rejected type or an oversized file becomes a field-level 400 rather than a 500. Stored names are random UUIDs and the static mount sends `X-Content-Type-Options: nosniff`, since the extension is trusted from the mimetype but the bytes are never inspected. Stored files are deleted when the expense is deleted, when its `receiptUrl` is replaced or cleared, and when the whole trip goes away — after the transaction commits, since an orphaned file is recoverable and a file deleted for a rolled-back transaction is not.
 - **Session hygiene** (`src/auth/sessions.ts`): only the SHA-256 of a session token is stored, so a database leak yields no usable tokens. Logout and presenting a stale token both delete rows, but neither covers a tab that is simply closed, so an hourly sweep deletes everything past its expiry.
 - **Presence identity** (`src/realtime/presence.ts`): viewer lists broadcast every `clientId` to every member of a trip, so a `clientId` is public within that trip and is not treated as proof of identity. A heartbeat naming a `clientId` held by another account is rejected with a 403 rather than being allowed to evict or take over that entry.

@@ -13,7 +13,7 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days
 const RENEW_AFTER_MS = 24 * 60 * 60 * 1000
 
 /** Only the SHA-256 of the token is stored; a DB leak exposes no usable tokens. */
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
@@ -86,15 +86,25 @@ export async function sweepExpiredSessions(): Promise<number> {
  * timer running behind them. Unref'd: a pending sweep must not hold the process
  * open during shutdown.
  */
-export function startSessionSweep(): NodeJS.Timeout {
+export function startSessionSweep(
+  // Other expiring auth rows ride the same timer; passed in rather than
+  // imported because they depend on this module for token hashing.
+  extraSweeps: Record<string, () => Promise<number>> = {},
+): NodeJS.Timeout {
+  const sweeps: Record<string, () => Promise<number>> = {
+    sessions: sweepExpiredSessions,
+    ...extraSweeps,
+  }
   const timer = setInterval(() => {
-    void sweepExpiredSessions()
-      .then((removed) => {
-        if (removed > 0) logger.info({ removed }, 'Swept expired sessions')
-      })
+    void Promise.all(
+      Object.entries(sweeps).map(async ([table, sweep]) => {
+        const removed = await sweep()
+        if (removed > 0) logger.info({ table, removed }, 'Swept expired rows')
+      }),
+    )
       // A failed sweep is not fatal — the next one retries — but an unhandled
       // rejection from a timer would take the process down.
-      .catch((err: unknown) => logger.error({ err }, 'Failed to sweep expired sessions'))
+      .catch((err: unknown) => logger.error({ err }, 'Failed to sweep expired rows'))
   }, SWEEP_INTERVAL_MS)
   timer.unref()
   return timer

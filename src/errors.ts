@@ -8,6 +8,8 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly fields?: Record<string, string>,
+    /** Machine-readable reason, for clients that branch on more than the status. */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -33,9 +35,11 @@ export function isUniqueViolation(err: unknown): boolean {
 
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof ApiError) {
-    res
-      .status(err.status)
-      .json({ error: err.message, ...(err.fields ? { fields: err.fields } : {}) })
+    res.status(err.status).json({
+      error: err.message,
+      ...(err.fields ? { fields: err.fields } : {}),
+      ...(err.code ? { code: err.code } : {}),
+    })
     return
   }
   if (err instanceof ZodError) {

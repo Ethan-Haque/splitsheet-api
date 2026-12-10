@@ -169,6 +169,7 @@ async function seed(): Promise<void> {
       email: DEMO_EMAIL,
       passwordHash: await hashPassword(DEMO_PASSWORD),
       displayName: ROSTER.p1.name,
+      emailVerifiedAt: new Date(),
     })
     .returning()
 
