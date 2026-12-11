@@ -167,8 +167,6 @@ Presence lives only in memory. Clients send a heartbeat with what they're lookin
 
 The `Dockerfile` builds a production image that runs migrations on startup and then starts the server. If a migration fails, the container exits and the previous deploy stays up. I run it on Coolify next to a Postgres 16 instance, but any Docker host works.
 
-The image isn't built on the server. When CI passes on `main`, `.github/workflows/deploy.yml` builds it on GitHub's runner and pushes `ghcr.io/ethan-haque/splitsheet-api:latest` (plus a `sha-<commit>` tag). It then calls Coolify's deploy webhook, and Coolify pulls the image and restarts. In Coolify the app is a Docker Image resource with auto-deploy off. The workflow needs two repo secrets: `COOLIFY_WEBHOOK` (the app's Deploy Webhook URL) and `COOLIFY_TOKEN` (a Coolify API token with deploy permission). The GHCR package must be public, so Coolify can pull it without logging in.
-
 Serve the API and frontend from sibling subdomains (e.g. `app.example.com` and `api.example.com`) so the session cookie works for both.
 
 | Variable           | Value                                                            |
