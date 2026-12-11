@@ -25,10 +25,9 @@ export function shareOf(expense: ExpenseJson, personId: string): number {
   if (expense.splitMode === 'shares') {
     return (sharesSplitCents(expense)[personId] ?? 0) / 100
   }
-  // Deliberately a float divide, not the cent-exact largest-remainder used by
-  // `shares` below: this mirrors the frontend so both agree to the cent after
-  // `round2`. An equal split of an amount that does not divide evenly leaves a
-  // sub-cent residue spread across participants rather than assigned to one.
+  // Float divide on purpose, to match the frontend so both round to the same
+  // cent. Uneven splits spread the sub-cent remainder across everyone instead
+  // of giving it to one person (unlike `shares`).
   return expense.amount / expense.participants.length
 }
 

@@ -118,8 +118,8 @@ export type TripJson = {
   settlements: SettlementJson[]
 }
 
-/** Dashboard shape: trip metadata plus the caller's precomputed stats —
-    no expense/charge/settlement payload. */
+/** Dashboard shape: trip metadata plus the caller's stats, without the
+    expense/charge/settlement lists. */
 export type TripSummaryJson = Omit<TripJson, 'expenses' | 'charges' | 'settlements'> & {
   /** Sum of all expenses, in dollars. */
   total: number

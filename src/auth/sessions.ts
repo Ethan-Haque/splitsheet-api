@@ -67,10 +67,9 @@ export async function destroySession(token: string): Promise<void> {
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000
 
 /**
- * Deletes every session past its expiry. Logging out and presenting a stale
- * token both delete rows on their own, but neither covers the common case —
- * a tab that is simply closed and never returns — so without this the table
- * only ever grows. Returns the number of rows removed.
+ * Deletes expired sessions. Logout and stale-token checks already delete rows,
+ * but a tab that's just closed never comes back, so this keeps the table from
+ * growing forever. Returns the number of rows removed.
  */
 export async function sweepExpiredSessions(): Promise<number> {
   const deleted = await db
@@ -102,8 +101,8 @@ export function startSessionSweep(
         if (removed > 0) logger.info({ table, removed }, 'Swept expired rows')
       }),
     )
-      // A failed sweep is not fatal — the next one retries — but an unhandled
-      // rejection from a timer would take the process down.
+      // A failed sweep just retries next hour, but an unhandled rejection
+      // from a timer would crash the process.
       .catch((err: unknown) => logger.error({ err }, 'Failed to sweep expired rows'))
   }, SWEEP_INTERVAL_MS)
   timer.unref()

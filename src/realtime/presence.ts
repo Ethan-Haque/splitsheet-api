@@ -57,8 +57,8 @@ function broadcastSnapshot(tripId: string): void {
  * drop a peer from the list (`viewing: false`) or take over their entry.
  *
  * Ownership is whichever is known: the live SSE stream holding the id, else the
- * presence entry already recorded under it. An id nobody holds is free to claim
- * — that is the normal case for a client heartbeating before its stream opens.
+ * presence entry already recorded under it. An unclaimed id is free to take,
+ * which is normal when a heartbeat arrives before the stream opens.
  */
 function assertOwnsClient(tripId: string, clientId: string, userId: string): void {
   const streamOwner = clientOwner(clientId)

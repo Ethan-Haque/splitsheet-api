@@ -18,9 +18,8 @@ export const httpLogger = pinoHttp({
 })
 
 /**
- * The same pino instance, for logging outside a request. Handlers should
- * prefer `req.log` (a child logger carrying the request id) — this is for
- * startup, shutdown, and fire-and-forget realtime sends that have no request
- * in scope. Honours the same `enabled` and `redact` settings.
+ * The same pino instance, for code with no request in scope (startup,
+ * shutdown, background sends). Inside handlers use `req.log`, which carries
+ * the request id.
  */
 export const logger = httpLogger.logger

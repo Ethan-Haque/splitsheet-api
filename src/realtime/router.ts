@@ -19,11 +19,10 @@ const PING_INTERVAL_MS = 25_000
 export const eventsRouter: Router = Router()
 
 /**
- * Presence is only ever pushed on change, so without this a fresh connection
- * would not learn who is already viewing until the next mutation — up to a
- * full heartbeat of showing nobody. Viewers are read after the membership
- * query resolves, so a presence report racing this connect is either already
- * included here or arrives as its own later event on the same stream.
+ * Presence is only pushed on change, so a new connection would otherwise see
+ * nobody until the next update. Viewers are read after the membership query,
+ * so a heartbeat racing this connect is either included here or arrives as a
+ * later event.
  */
 async function sendInitialPresence(res: Response, userId: string): Promise<void> {
   const active = tripsWithViewers()

@@ -91,8 +91,7 @@ export const emailTokens = pgTable(
 )
 
 // Mutual friendship stored once as an ordered pair (user_a < user_b), so a
-// single unique index covers both directions. Befriending is immediate — no
-// request/accept flow.
+// single unique index covers both directions. No request/accept step.
 export const friendships = pgTable(
   'friendships',
   {
@@ -319,8 +318,7 @@ export const activityLog = pgTable(
  * Comments on an expense. Author identity is denormalized (name, color) like
  * the activity log, so a thread still renders after the author's member row or
  * account is removed. `authorUserId` is kept as a loose pointer for the
- * author-or-owner delete check. Comments are deliberately separate from the
- * money model — they never enter balance or settlement math.
+ * author-or-owner delete check. Comments never affect balances.
  */
 export const expenseComments = pgTable(
   'expense_comments',

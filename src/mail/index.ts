@@ -15,10 +15,9 @@ export function appLink(path: string, query?: Record<string, string | undefined>
 }
 
 /**
- * Fire-and-forget. Callers respond without waiting, which keeps responses
- * fast and — for forgot-password and resend — keeps "an account exists" from
- * showing up as extra latency. Under test the memory transport resolves
- * synchronously, so captured mail is readable as soon as the response is.
+ * Fire-and-forget, so responses stay fast and forgot-password/resend don't
+ * leak whether an account exists through timing. In tests the memory
+ * transport is synchronous, so mail is readable as soon as the response is.
  */
 export function sendMail(
   to: { email: string; name?: string },

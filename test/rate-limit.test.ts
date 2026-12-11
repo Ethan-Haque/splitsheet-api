@@ -5,7 +5,7 @@ import { app, registerUser } from './helpers.js'
 
 /**
  * Limiting is disabled for the rest of the suite (see `rate-limit.ts`), so
- * these tests switch it on deliberately and switch it back off afterwards.
+ * these tests switch it on and back off afterwards.
  * Counts are cleared on both sides: a partially spent window must not leak
  * into another file, and these cases must not inherit one either.
  */

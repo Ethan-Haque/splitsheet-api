@@ -24,9 +24,7 @@ export function buildApp(): express.Express {
   app.use(httpLogger)
 
   // Exact origins + credentials: the session cookie crosses origins in dev
-  // (frontends on :3000 and :4200, API on :4000), which `origin: '*'` cannot
-  // support. `cors` matches the request origin against the allowlist and
-  // echoes back the one that matched.
+  // (frontend on :3000, API on :4000), which `origin: '*'` can't do.
   app.use(cors({ origin: config.corsOrigin, credentials: true }))
   app.use(express.json())
   app.use(cookieParser())
@@ -50,9 +48,8 @@ export function buildApp(): express.Express {
       index: false,
       immutable: true,
       maxAge: '1y',
-      // The extension comes from an allowlisted mimetype, but the bytes are
-      // never inspected — so pin the declared type and stop browsers from
-      // sniffing a .png full of markup into something executable.
+      // The extension comes from the mimetype and the bytes are never
+      // inspected, so stop browsers from sniffing a file into something else.
       setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
     }),
   )

@@ -23,7 +23,7 @@ const connectionsByUser = new Map<string, Set<Connection>>()
  * The newest connection opened for each clientId. A reconnecting tab reuses its
  * clientId, so the old socket's close can land after the new one has already
  * re-asserted presence; comparing against the newest tells a dead tab apart
- * from a superseded one. Deliberately not a liveness count — a closed
+ * from a superseded one. This isn't a live-connection count on purpose: a closed
  * EventSource does not always tear its request down server-side, and a leaked
  * connection that never fires 'close' would pin any such count above zero.
  */

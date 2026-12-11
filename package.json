@@ -1,7 +1,7 @@
 {
   "name": "splitsheet-api",
   "version": "1.0.0",
-  "description": "Backend for SplitSheet, a trip expense splitter: Express 5 + PostgreSQL (Drizzle ORM) with cookie-session auth, trip sharing, and SSE realtime.",
+  "description": "REST + SSE API for SplitSheet, a trip expense splitter (Express 5, PostgreSQL, Drizzle).",
   "private": true,
   "type": "module",
   "engines": {

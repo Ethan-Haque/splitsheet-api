@@ -3,9 +3,8 @@ import { config } from '../config.js'
 import { ApiError } from '../errors.js'
 
 /**
- * Off by default under test, because the suite registers and signs in dozens
- * of users per run and would trip every limiter. Tests that assert limiting
- * itself turn it back on around the case — see `test/rate-limit.test.ts`.
+ * Off under test, since the suite signs in dozens of users per run.
+ * `test/rate-limit.test.ts` turns it back on to test the limits themselves.
  */
 let enforced = !config.isTest
 
@@ -24,10 +23,9 @@ export async function resetRateLimits(): Promise<void> {
  * Counts live in process memory, which is enough for a single-container
  * deploy; a second replica would need a shared store.
  *
- * `perUser` keys the window on the account rather than the address, for routes
- * that already require a session — one user behind a shared NAT should not
- * spend everyone else's budget. `ipKeyGenerator` normalizes IPv6 into a /64
- * subnet, which express-rate-limit requires of any custom IP-derived key.
+ * `perUser` keys on the account instead of the IP for signed-in routes, so
+ * people behind a shared NAT don't share a budget. `ipKeyGenerator` groups
+ * IPv6 by /64, which express-rate-limit requires for custom IP keys.
  */
 function limiter(windowMs: number, limit: number, message: string, perUser = false) {
   // Held explicitly rather than left to the default so `resetRateLimits` has

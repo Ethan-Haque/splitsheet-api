@@ -47,8 +47,8 @@ function maskName(name: string): string {
 
 /**
  * Public preview for invite links: enough to render a trip card so the
- * recipient can see what they are joining before signing in. Deliberately
- * omits the trip id, every amount, and all emails and account ids.
+ * recipient can see what they're joining before signing in. Leaves out the
+ * trip id, amounts, emails and account ids.
  */
 invitesRouter.get('/:code', async (req, res) => {
   const code = validCode(req.params.code)
@@ -174,7 +174,7 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
       change = rowChange('member', inserted!.id, null, memberSnap(inserted!))
     }
     // The membership set changed (claim or insert), so other members' polls
-    // must pick it up. The idempotent early return above deliberately skips this.
+    // must pick it up. The early return above for existing members skips this.
     await recordChange(tx, {
       tripId: invite.tripId,
       actor: { userId: user.id, name: user.displayName, color: memberColor },
