@@ -32,7 +32,10 @@ describe('rate limiting', () => {
 
     const limited = await attempt()
     expect(limited.status).toBe(429)
-    expect(limited.body).toEqual({ error: 'Too many login attempts. Try again in a few minutes.' })
+    expect(limited.body).toEqual({
+      error: 'Too many login attempts. Try again in a few minutes.',
+      code: 'rate_limited',
+    })
 
     // Even the correct password is refused once the window is spent, so the
     // limiter is bounding attempts rather than failures.
@@ -59,7 +62,10 @@ describe('rate limiting', () => {
       .post('/api/friends/lookup')
       .send({ email: 'nobody@example.com' })
     expect(spent.status).toBe(429)
-    expect(spent.body).toEqual({ error: 'Too many lookups. Try again in a few minutes.' })
+    expect(spent.body).toEqual({
+      error: 'Too many lookups. Try again in a few minutes.',
+      code: 'rate_limited',
+    })
 
     // Bob shares Alice's IP in the test process but not her budget.
     const bobsTurn = await bob.agent
@@ -76,5 +82,20 @@ describe('rate limiting', () => {
         .send({ email: user.email, password: 'wrong-password' })
       expect(res.status).toBe(401)
     }
+  })
+
+  it('limits reset-password attempts, even with tokens that do not exist', async () => {
+    setRateLimitEnforcement(true)
+    await resetRateLimits()
+    const attempt = () =>
+      request(app)
+        .post('/api/auth/reset-password')
+        .send({ token: 'not-a-real-token', password: 'new-password-456' })
+    for (let i = 0; i < 10; i++) {
+      expect((await attempt()).status).toBe(400)
+    }
+    const limited = await attempt()
+    expect(limited.status).toBe(429)
+    expect(limited.body.code).toBe('rate_limited')
   })
 })

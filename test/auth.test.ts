@@ -105,13 +105,42 @@ describe('auth', () => {
     expect(unknownEmail.body).toEqual({ error: 'Invalid credentials' })
   })
 
-  it('does not reveal whether an email is registered on duplicate register', async () => {
+  it('says so when a sign-up email already has an account', async () => {
     const user = await registerUser()
     const dup = await request(app)
       .post('/api/auth/register')
-      .send({ email: user.email, password: 'password-123', displayName: 'Copy' })
-    expect(dup.status).toBe(400)
-    expect(dup.body).toEqual({ error: 'Registration failed' })
+      .send({ email: user.email.toUpperCase(), password: 'password-123', displayName: 'Copy' })
+    expect(dup.status).toBe(409)
+    expect(dup.body).toEqual({
+      error: 'An account with this email already exists',
+      fields: { email: 'An account with this email already exists' },
+      code: 'email_taken',
+    })
+  })
+
+  it('rejects sign-up passwords missing a number or a special character', async () => {
+    const cases: [string, string][] = [
+      ['passwordonly!', 'Password must include a number'],
+      ['password1234', 'Password must include a special character'],
+      ['12345678!', 'Password must include a letter'],
+      ['ab1!', 'Password must be at least 8 characters'],
+    ]
+    for (const [password, message] of cases) {
+      const res = await request(app)
+        .post('/api/auth/register')
+        .send({ email: 'weak@example.com', password, displayName: 'Weak' })
+      expect(res.status, password).toBe(400)
+      expect(res.body.fields, password).toEqual({ password: message })
+    }
+  })
+
+  it('answers a short password at login with the usual 401, not the sign-up rules', async () => {
+    const user = await registerUser()
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: user.email, password: 'abc' })
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual({ error: 'Invalid credentials' })
   })
 
   it('validates register bodies with field-level errors', async () => {

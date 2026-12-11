@@ -7,7 +7,12 @@ import { sessions, users } from '../db/schema.js'
 import { ApiError, isUniqueViolation } from '../errors.js'
 import { appLink, sendMail } from '../mail/index.js'
 import { passwordResetMail, verifyEmailMail } from '../mail/templates.js'
-import { emailLimiter, loginLimiter, registerLimiter } from '../middleware/rate-limit.js'
+import {
+  emailLimiter,
+  loginLimiter,
+  registerLimiter,
+  resetPasswordLimiter,
+} from '../middleware/rate-limit.js'
 import { consumeEmailToken, issueEmailToken } from './email-tokens.js'
 import { requireUser, currentUser } from './middleware.js'
 import { hashPassword, verifyDummyPassword, verifyPassword } from './passwords.js'
@@ -20,11 +25,31 @@ import {
 } from './sessions.js'
 
 const emailSchema = z.string().trim().toLowerCase().email('Enter a valid email').max(254)
-const passwordSchema = z.string().min(8, 'Password must be at least 8 characters').max(200)
+/**
+ * Rules for a password being set (sign-up, reset). Mirrored by the frontend's
+ * `lib/auth-validation.ts` so the checklist there matches what this accepts.
+ */
+const newPasswordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(200, 'Password must be at most 200 characters')
+  .regex(/[A-Za-z]/, 'Password must include a letter')
+  .regex(/[0-9]/, 'Password must include a number')
+  .regex(/[^A-Za-z0-9]/, 'Password must include a special character')
 
-const credentialsSchema = z.object({ email: emailSchema, password: passwordSchema })
+/**
+ * Login checks nothing about the password's shape: accounts made under older,
+ * looser rules must still sign in, and a too-short password should get the
+ * same 401 as a wrong one rather than a hint about the policy.
+ */
+const loginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Enter your password').max(200),
+})
 
-const registerSchema = credentialsSchema.extend({
+const registerSchema = z.object({
+  email: emailSchema,
+  password: newPasswordSchema,
   displayName: z.string().trim().min(1, 'Display name is required').max(100),
   // Where the verify link lands afterwards (an invite page, typically). Only
   // same-site paths: `//host` and `/\host` are both read as another origin.
@@ -37,7 +62,11 @@ const registerSchema = credentialsSchema.extend({
 
 const emailOnlySchema = z.object({ email: emailSchema })
 const tokenSchema = z.object({ token: z.string().min(1).max(200) })
-const resetSchema = tokenSchema.extend({ password: passwordSchema })
+const resetSchema = tokenSchema.extend({ password: newPasswordSchema })
+
+function invalidLink(): ApiError {
+  return new ApiError(400, 'This link is invalid or has expired', undefined, 'token_invalid')
+}
 
 type UserJson = { id: string; email: string; displayName: string }
 
@@ -69,8 +98,13 @@ authRouter.post('/register', registerLimiter, async (req, res) => {
       .returning({ id: users.id, email: users.email, displayName: users.displayName })
     user = inserted!
   } catch (err) {
-    // Uniform message: never reveal whether an email is already registered.
-    if (isUniqueViolation(err)) throw new ApiError(400, 'Registration failed')
+    // Deliberately says so: a dead-end "registration failed" left people stuck,
+    // and sign-up is rate limited, so this is no faster to scrape than POST
+    // /api/friends/lookup. Login and forgot-password still answer uniformly.
+    if (isUniqueViolation(err)) {
+      const message = 'An account with this email already exists'
+      throw new ApiError(409, message, { email: message }, 'email_taken')
+    }
     throw err
   }
 
@@ -81,7 +115,7 @@ authRouter.post('/register', registerLimiter, async (req, res) => {
 })
 
 authRouter.post('/login', loginLimiter, async (req, res) => {
-  const body = credentialsSchema.parse(req.body)
+  const body = loginSchema.parse(req.body)
   const [user] = await db.select().from(users).where(eq(users.email, body.email))
 
   // Same status, body, and roughly the same latency whether the email is
@@ -104,7 +138,7 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
 authRouter.post('/verify-email', async (req, res) => {
   const { token } = tokenSchema.parse(req.body)
   const userId = await consumeEmailToken(token, 'verify')
-  if (!userId) throw new ApiError(400, 'This link is invalid or has expired')
+  if (!userId) throw invalidLink()
   const [user] = await db
     .update(users)
     .set({ emailVerifiedAt: new Date() })
@@ -139,10 +173,10 @@ authRouter.post('/forgot-password', emailLimiter, (req, res) => {
   res.status(204).end()
 })
 
-authRouter.post('/reset-password', async (req, res) => {
+authRouter.post('/reset-password', resetPasswordLimiter, async (req, res) => {
   const body = resetSchema.parse(req.body)
   const userId = await consumeEmailToken(body.token, 'reset')
-  if (!userId) throw new ApiError(400, 'This link is invalid or has expired')
+  if (!userId) throw invalidLink()
   const passwordHash = await hashPassword(body.password)
   const user = await db.transaction(async (tx) => {
     const [updated] = await tx

@@ -70,7 +70,10 @@ describe('email verification', () => {
     expect((await request(app).post('/api/auth/verify-email').send({ token })).status).toBe(200)
     const again = await request(app).post('/api/auth/verify-email').send({ token })
     expect(again.status).toBe(400)
-    expect(again.body).toEqual({ error: 'This link is invalid or has expired' })
+    expect(again.body).toEqual({
+      error: 'This link is invalid or has expired',
+      code: 'token_invalid',
+    })
   })
 
   it('expired tokens are refused and swept', async () => {
@@ -177,6 +180,24 @@ describe('password reset', () => {
     ).toBe(200)
     const [row] = await db.select().from(users).where(eq(users.email, 'nova@example.com'))
     expect(row!.emailVerifiedAt).not.toBeNull()
+  })
+
+  it('checks the new password before spending the reset token', async () => {
+    const user = await registerUser()
+    await request(app).post('/api/auth/forgot-password').send({ email: user.email })
+    await settleBackgroundWork()
+    const token = linkParam(user.email, 'token')
+
+    const weak = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token, password: 'nospecial123' })
+    expect(weak.status).toBe(400)
+    expect(weak.body.fields).toEqual({ password: 'Password must include a special character' })
+
+    const ok = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token, password: 'new-password-456' })
+    expect(ok.status).toBe(200)
   })
 
   it('a verify token cannot be used as a reset token', async () => {

@@ -41,8 +41,9 @@ function limiter(windowMs: number, limit: number, message: string, perUser = fal
     ...(perUser ? { keyGenerator: (req) => req.user?.id ?? ipKeyGenerator(req.ip ?? '') } : {}),
     skip: () => !enforced,
     // Route the 429 through errorHandler so the body matches every other
-    // error the frontend parses.
-    handler: (_req, _res, next) => next(new ApiError(429, message)),
+    // error the frontend parses; the code lets forms back off instead of
+    // treating it as a field problem.
+    handler: (_req, _res, next) => next(new ApiError(429, message, undefined, 'rate_limited')),
   })
 }
 
@@ -67,6 +68,16 @@ export const emailLimiter = limiter(
   15 * 60_000,
   5,
   'Too many emails requested. Try again in a few minutes.',
+)
+
+/**
+ * Reset tokens are long and random, so this is not about guessing them; it
+ * bounds the argon2 hash each attempt pays for before the token is checked.
+ */
+export const resetPasswordLimiter = limiter(
+  15 * 60_000,
+  10,
+  'Too many password reset attempts. Try again in a few minutes.',
 )
 
 /**
