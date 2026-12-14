@@ -27,7 +27,7 @@ export const config = {
   port: Number(process.env.PORT ?? 4000),
   // Comma-separated allowlist. Credentialed requests need exact origins, so
   // `*` won't work.
-  corsOrigin: (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+  corsOrigin: (process.env.CORS_ORIGIN ?? 'http://localhost:3100')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
@@ -49,5 +49,5 @@ export const config = {
   mailFromAddress: process.env.MAIL_FROM_ADDRESS ?? 'noreply@example.com',
   mailFromName: process.env.MAIL_FROM_NAME ?? 'Splitsheet',
   // The frontend that email links point at.
-  appUrl: (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, ''),
+  appUrl: (process.env.APP_URL ?? 'http://localhost:3100').replace(/\/+$/, ''),
 } as const

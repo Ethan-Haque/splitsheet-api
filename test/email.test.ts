@@ -41,7 +41,7 @@ describe('email verification', () => {
 
     const mail = lastMailTo('nova@example.com')
     expect(mail.tag).toBe('verify')
-    expect(mail.plain).toContain('http://localhost:3000/verify-email?token=')
+    expect(mail.plain).toContain('http://localhost:3100/verify-email?token=')
   })
 
   it('refuses login until verified, but only after the password checks out', async () => {
@@ -235,7 +235,7 @@ describe('invite emails', () => {
     expect(mail.subject).toBe('Maya invited you to "Bob\'s <b>Trip</b>" on Splitsheet')
     expect(mail.html).toContain('Bob&#39;s &lt;b&gt;Trip&lt;/b&gt;')
     expect(mail.html).not.toContain('<b>Trip</b>')
-    expect(mail.plain).toContain(`http://localhost:3000/join/${res.body.code}`)
+    expect(mail.plain).toContain(`http://localhost:3100/join/${res.body.code}`)
 
     const list = await owner.agent.get(`/api/trips/${trip.id}/invites`)
     expect(list.body.items[0].email).toBe('friend@example.com')
@@ -298,7 +298,7 @@ describe('added-to-trip emails', () => {
     const mail = lastMailTo(friend.email)
     expect(mail.tag).toBe('added-to-trip')
     expect(mail.subject).toBe('Maya added you to "Lisbon"')
-    expect(mail.plain).toContain(`http://localhost:3000/trips/${trip.id}`)
+    expect(mail.plain).toContain(`http://localhost:3100/trips/${trip.id}`)
   })
 
   it('notifies friends linked at trip creation, but not for placeholders', async () => {

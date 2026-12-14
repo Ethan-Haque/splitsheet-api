@@ -35,7 +35,7 @@ npm run db:seed           # demo login: maya@example.com / demo-password
 npm run dev               # http://localhost:4000
 ```
 
-The frontend is expected on `http://localhost:3000`. `CORS_ORIGIN` takes a comma-separated list if you need more than one origin.
+The frontend is expected on `http://localhost:3100`. `CORS_ORIGIN` takes a comma-separated list if you need more than one origin.
 
 Without `MAILEROO_API_KEY`, emails are written to the log, so you can open verify and reset links from the console.
 
