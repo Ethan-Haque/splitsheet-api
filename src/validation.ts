@@ -52,6 +52,18 @@ export async function tripMemberNames(dbx: Db | Tx, tripId: string): Promise<Map
   return new Map(rows.map((r) => [r.id, r.name]))
 }
 
+/** Name and linked account (null for a ghost) of every member of the trip. */
+export async function tripMemberInfo(
+  dbx: Db | Tx,
+  tripId: string,
+): Promise<Map<string, { name: string; userId: string | null }>> {
+  const rows = await dbx
+    .select({ id: tripMembers.id, name: tripMembers.name, userId: tripMembers.userId })
+    .from(tripMembers)
+    .where(eq(tripMembers.tripId, tripId))
+  return new Map(rows.map((r) => [r.id, { name: r.name, userId: r.userId }]))
+}
+
 /** Throws a field-level 400 if `memberId` is not a member of the trip. */
 export function assertMember(members: Set<string>, memberId: string, field: string): void {
   if (!members.has(memberId)) {

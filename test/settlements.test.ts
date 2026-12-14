@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createTripWithGhosts, registerUser } from './helpers.js'
-import type { TripJson } from '../src/serialize.js'
+import { createTripWithGhosts, joinAs, registerUser, validExpense, type TestUser } from './helpers.js'
+import type { TripJson, TripSummaryJson } from '../src/serialize.js'
 
 describe('settlements', () => {
   it('records and deletes a settlement in the frontend shape', async () => {
@@ -21,6 +21,10 @@ describe('settlements', () => {
       date: '2026-07-04',
       note: '',
       amount: 42.5,
+      // The owner recorded a payment to themselves: nobody else to ask.
+      status: 'confirmed',
+      recordedBy: ownerId,
+      confirmedAt: expect.any(String),
     })
 
     const trips = (await user.agent.get('/api/trips')).body as TripJson[]
@@ -147,6 +151,9 @@ describe('PATCH settlements and charges', () => {
       date: '2026-07-04',
       note: 'first installment',
       amount: 20,
+      status: 'confirmed',
+      recordedBy: ownerId,
+      confirmedAt: expect.any(String),
     })
   })
 
@@ -231,5 +238,117 @@ describe('PATCH settlements and charges', () => {
       .patch(`/api/trips/${trip.id}/charges/${created.body.id}`)
       .send({ amount: 0.001 })
     expect(badAmount.status).toBe(400)
+  })
+})
+
+describe('payment confirmation', () => {
+  /** Owner plus an editor (Eddie) and a viewer (Vera) with accounts, and a ghost. */
+  async function setup() {
+    const owner = await registerUser('Olive')
+    const { trip, ownerId, ghostIds } = await createTripWithGhosts(owner, 1)
+    const editor = await joinAs(owner, trip.id, 'editor')
+    const viewer = await joinAs(owner, trip.id, 'viewer')
+    const t = `/api/trips/${trip.id}`
+    const pay = (by: TestUser, from: string, to: string, amount = 30) =>
+      by.agent.post(`${t}/settlements`).send({ from, to, date: '2026-07-04', amount })
+    return { owner, ownerId, ghostId: ghostIds[0]!, editor, viewer, trip, t, pay }
+  }
+
+  it('asks the payee to confirm only when someone else recorded it', async () => {
+    const { owner, ownerId, ghostId, editor, pay } = await setup()
+
+    const toEditor = await pay(owner, ownerId, editor.memberId)
+    expect(toEditor.body).toMatchObject({
+      status: 'pending',
+      recordedBy: ownerId,
+      confirmedAt: null,
+    })
+
+    // The payee recorded it themselves.
+    const self = await pay(editor.user, ownerId, editor.memberId)
+    expect(self.body.status).toBe('confirmed')
+
+    // A ghost has no account to confirm from.
+    const toGhost = await pay(owner, ownerId, ghostId)
+    expect(toGhost.body.status).toBe('confirmed')
+  })
+
+  it('lets only the payee confirm or dispute, whatever their role', async () => {
+    const { owner, ownerId, editor, viewer, t, pay } = await setup()
+    const toViewer = await pay(editor.user, editor.memberId, viewer.memberId)
+    expect(toViewer.body.status).toBe('pending')
+    const url = `${t}/settlements/${toViewer.body.id}`
+
+    // Not the payee: neither the editor who paid nor the owner may answer.
+    expect((await editor.user.agent.post(`${url}/confirm`)).status).toBe(403)
+    expect((await owner.agent.post(`${url}/dispute`)).status).toBe(403)
+
+    // The viewer cannot edit payments but can answer one made to them.
+    const confirmed = await viewer.user.agent.post(`${url}/confirm`)
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body).toMatchObject({ status: 'confirmed', confirmedAt: expect.any(String) })
+
+    const disputed = await viewer.user.agent.post(`${url}/dispute`)
+    expect(disputed.body).toMatchObject({ status: 'disputed', confirmedAt: null })
+    // Repeating the current answer changes nothing.
+    expect((await viewer.user.agent.post(`${url}/dispute`)).body.status).toBe('disputed')
+
+    expect((await viewer.user.agent.post(`${t}/settlements/${ownerId}/confirm`)).status).toBe(404)
+  })
+
+  it('re-asks after a change to who, how much or when, but not after a note edit', async () => {
+    const { owner, ownerId, editor, t, pay } = await setup()
+    const created = await pay(owner, ownerId, editor.memberId)
+    const url = `${t}/settlements/${created.body.id}`
+    await editor.user.agent.post(`${url}/confirm`)
+
+    const noted = await owner.agent.patch(url).send({ note: 'e-transfer' })
+    expect(noted.body.status).toBe('confirmed')
+
+    const resized = await owner.agent.patch(url).send({ amount: 25 })
+    expect(resized.body).toMatchObject({ status: 'pending', confirmedAt: null })
+
+    // The payee correcting it themselves needs nobody's confirmation.
+    const fixed = await editor.user.agent.patch(url).send({ amount: 30 })
+    expect(fixed.body.status).toBe('confirmed')
+  })
+
+  it('takes a disputed payment out of the balances', async () => {
+    const { owner, ownerId, editor, t, pay } = await setup()
+    // Eddie owes Olive 50 for a dinner Olive paid; Eddie says he paid it back.
+    await owner.agent
+      .post(`${t}/expenses`)
+      .send(validExpense(ownerId, [ownerId, editor.memberId], { amount: 100 }))
+    const repaid = await pay(editor.user, editor.memberId, ownerId, 50)
+    expect(repaid.body.status).toBe('pending')
+
+    const myBalance = async () => {
+      const rows = (await owner.agent.get('/api/trips?view=summary')).body as TripSummaryJson[]
+      return rows[0]!.myBalance
+    }
+    // Pending still counts.
+    expect(await myBalance()).toBe(0)
+    await owner.agent.post(`${t}/settlements/${repaid.body.id}/dispute`)
+    expect(await myBalance()).toBe(50)
+    await owner.agent.post(`${t}/settlements/${repaid.body.id}/confirm`)
+    expect(await myBalance()).toBe(0)
+  })
+
+  it('records confirmations in history, and undoing one makes it pending again', async () => {
+    const { owner, ownerId, editor, t, pay } = await setup()
+    const created = await pay(owner, ownerId, editor.memberId)
+    const url = `${t}/settlements/${created.body.id}`
+    await editor.user.agent.post(`${url}/confirm`)
+
+    const items = (await owner.agent.get(`${t}/history`)).body.items as {
+      id: string
+      type: string
+    }[]
+    const entry = items.find((i) => i.type === 'settlement.confirmed')
+    expect(entry).toBeDefined()
+    expect((await owner.agent.post(`${t}/history/${entry!.id}/revert`)).status).toBe(200)
+
+    const trip = (await owner.agent.get(t)).body as TripJson
+    expect(trip.settlements[0]).toMatchObject({ status: 'pending', confirmedAt: null })
   })
 })

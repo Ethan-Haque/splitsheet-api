@@ -50,6 +50,14 @@ export type TripStatus = (typeof TRIP_STATUSES)[number]
 export const MEMBER_ROLES = ['viewer', 'editor', 'owner'] as const
 export type MemberRole = (typeof MEMBER_ROLES)[number]
 
+/**
+ * A recorded payment counts toward balances as soon as it exists, but stays
+ * `pending` until its payee confirms it. A `disputed` one (the payee says it
+ * never arrived) drops out of the balance math until it is fixed or confirmed.
+ */
+export const SETTLEMENT_STATUSES = ['pending', 'confirmed', 'disputed'] as const
+export type SettlementStatus = (typeof SETTLEMENT_STATUSES)[number]
+
 /** The frontend's `currency` field is a display symbol, not an ISO code. */
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$',

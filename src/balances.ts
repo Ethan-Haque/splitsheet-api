@@ -73,6 +73,8 @@ export function computeBalances(data: TripJson): Record<string, number> {
     if (bal[c.to] !== undefined) bal[c.to]! += c.amount
   }
   for (const s of data.settlements) {
+    // The payee says it never arrived: it stops counting until resolved.
+    if (s.status === 'disputed') continue
     if (bal[s.from] !== undefined) bal[s.from]! += s.amount
     if (bal[s.to] !== undefined) bal[s.to]! -= s.amount
   }

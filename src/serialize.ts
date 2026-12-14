@@ -1,6 +1,12 @@
 import { asc, desc, eq, inArray } from 'drizzle-orm'
 import { computeBalances, round2 } from './balances.js'
-import { COVER_GRADIENTS, centsToDollars, currencySymbol, type MemberRole } from './constants.js'
+import {
+  COVER_GRADIENTS,
+  centsToDollars,
+  currencySymbol,
+  type MemberRole,
+  type SettlementStatus,
+} from './constants.js'
 import { db, type Db, type Tx } from './db/index.js'
 import {
   charges,
@@ -65,6 +71,11 @@ export type SettlementJson = {
   date: string
   note: string
   amount: number
+  status: SettlementStatus
+  /** Member who recorded it; null for rows from before this was tracked. */
+  recordedBy: string | null
+  /** ISO timestamp of the payee's confirmation, or of an auto-confirm. */
+  confirmedAt: string | null
 }
 
 /** A comment on an expense. Author identity is denormalized at write time. */
@@ -183,6 +194,9 @@ export function settlementJson(row: typeof settlements.$inferSelect): Settlement
     date: row.date,
     note: row.note,
     amount: centsToDollars(row.amountCents),
+    status: row.status,
+    recordedBy: row.recordedBy,
+    confirmedAt: row.confirmedAt?.toISOString() ?? null,
   }
 }
 

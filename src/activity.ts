@@ -15,6 +15,8 @@ export const ACTIVITY_TYPES = [
   'settlement.added',
   'settlement.updated',
   'settlement.deleted',
+  'settlement.confirmed',
+  'settlement.disputed',
   'member.added',
   'member.removed',
   'member.joined',

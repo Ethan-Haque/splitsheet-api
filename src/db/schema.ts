@@ -15,7 +15,13 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
-import { CATEGORIES, MEMBER_ROLES, SPLIT_MODES, TRIP_STATUSES } from '../constants.js'
+import {
+  CATEGORIES,
+  MEMBER_ROLES,
+  SETTLEMENT_STATUSES,
+  SPLIT_MODES,
+  TRIP_STATUSES,
+} from '../constants.js'
 
 const timestamps = {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -29,6 +35,7 @@ export const tripStatusEnum = pgEnum('trip_status', TRIP_STATUSES)
 export const expenseCategoryEnum = pgEnum('expense_category', CATEGORIES)
 export const memberRoleEnum = pgEnum('member_role', MEMBER_ROLES)
 export const splitModeEnum = pgEnum('split_mode', SPLIT_MODES)
+export const settlementStatusEnum = pgEnum('settlement_status', SETTLEMENT_STATUSES)
 
 export const users = pgTable(
   'users',
@@ -266,6 +273,13 @@ export const settlements = pgTable(
     date: date('date', { mode: 'string' }).notNull(),
     note: text('note').notNull().default(''),
     amountCents: integer('amount_cents').notNull(),
+    // Defaults to confirmed so rows from before confirmation existed, and
+    // history snapshots without a status, keep counting as they always did.
+    status: settlementStatusEnum('status').notNull().default('confirmed'),
+    // The member who recorded it. No foreign key on purpose: history can
+    // restore a payment whose recorder has since been removed from the trip.
+    recordedBy: uuid('recorded_by'),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

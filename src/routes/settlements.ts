@@ -2,9 +2,10 @@ import { and, eq } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { actorOf, recordChange } from '../activity.js'
+import type { SettlementStatus } from '../constants.js'
 import { db } from '../db/index.js'
 import { settlements } from '../db/schema.js'
-import { notFound, validationError } from '../errors.js'
+import { ApiError, notFound, validationError } from '../errors.js'
 import { currentTripMember, requireRole, uuidOr404 } from '../auth/middleware.js'
 import { settlementSnap, lockTrip, rowChange } from '../history.js'
 import { settlementJson } from '../serialize.js'
@@ -14,7 +15,7 @@ import {
   amountToCents,
   assertMember,
   dateSchema,
-  tripMemberNames,
+  tripMemberInfo,
 } from '../validation.js'
 
 const settlementBodySchema = z
@@ -35,18 +36,36 @@ const settlementBodySchema = z
     }
   })
 
-export const settlementsRouter: Router = Router({ mergeParams: true })
-settlementsRouter.use(requireRole('editor'))
+type MemberInfo = Awaited<ReturnType<typeof tripMemberInfo>>
 
-settlementsRouter.post('/', async (req, res) => {
+/**
+ * Status of a payment just recorded (or materially changed) by `actorId`.
+ * The payee confirms it, unless there is nobody to ask: they recorded it
+ * themselves, or they are a ghost with no account to confirm from.
+ */
+function initialStatus(
+  actorId: string,
+  payeeId: string,
+  members: MemberInfo,
+): { status: SettlementStatus; confirmedAt: Date | null } {
+  const selfReported = actorId === payeeId
+  const ghostPayee = members.get(payeeId)?.userId == null
+  return selfReported || ghostPayee
+    ? { status: 'confirmed', confirmedAt: new Date() }
+    : { status: 'pending', confirmedAt: null }
+}
+
+export const settlementsRouter: Router = Router({ mergeParams: true })
+
+settlementsRouter.post('/', requireRole('editor'), async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
   const body = settlementBodySchema.parse(req.body)
 
   const created = await db.transaction(async (tx) => {
     await lockTrip(tx, tripId)
-    const names = await tripMemberNames(tx, tripId)
-    const members = new Set(names.keys())
+    const info = await tripMemberInfo(tx, tripId)
+    const members = new Set(info.keys())
     assertMember(members, body.from, 'from')
     assertMember(members, body.to, 'to')
     const [settlement] = await tx
@@ -58,6 +77,8 @@ settlementsRouter.post('/', async (req, res) => {
         date: body.date,
         note: body.note ?? '',
         amountCents: amountToCents(body.amount, 'amount'),
+        recordedBy: member.id,
+        ...initialStatus(member.id, body.to, info),
       })
       .returning()
     await recordChange(tx, {
@@ -70,8 +91,8 @@ settlementsRouter.post('/', async (req, res) => {
         ...(settlement!.note ? { description: settlement!.note } : {}),
         amountCents: settlement!.amountCents,
         // Present for sure: assertMember passed for both ids above.
-        fromName: names.get(body.from)!,
-        targetName: names.get(body.to)!,
+        fromName: info.get(body.from)!.name,
+        targetName: info.get(body.to)!.name,
       },
     })
     return settlementJson(settlement!)
@@ -98,10 +119,10 @@ const settlementPatchSchema = z
     message: 'Provide at least one field to update',
   })
 
-settlementsRouter.patch('/:settlementId', async (req, res) => {
+settlementsRouter.patch('/:settlementId', requireRole('editor'), async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
-  const settlementId = uuidOr404(req.params.settlementId)
+  const settlementId = uuidOr404(req.params.settlementId as string)
   const body = settlementPatchSchema.parse(req.body)
 
   const updated = await db.transaction(async (tx) => {
@@ -112,8 +133,8 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
       .where(and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)))
     if (!existing) throw notFound()
 
-    const names = await tripMemberNames(tx, tripId)
-    const members = new Set(names.keys())
+    const info = await tripMemberInfo(tx, tripId)
+    const members = new Set(info.keys())
     if (body.from !== undefined) assertMember(members, body.from, 'from')
     if (body.to !== undefined) assertMember(members, body.to, 'to')
     // Validate the merged result so a partial patch can't create from === to.
@@ -122,15 +143,27 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
     if (from === to) {
       throw validationError({ to: 'Cannot settle with the same person' })
     }
+    const amountCents =
+      body.amount !== undefined ? amountToCents(body.amount, 'amount') : existing.amountCents
+    const date = body.date ?? existing.date
+
+    // What the payee confirmed (who, how much, when) changed: ask them again.
+    // A note-only edit leaves the confirmation (or dispute) standing.
+    const material =
+      from !== existing.fromMember ||
+      to !== existing.toMember ||
+      amountCents !== existing.amountCents ||
+      date !== existing.date
 
     const [row] = await tx
       .update(settlements)
       .set({
         fromMember: from,
         toMember: to,
-        ...(body.date !== undefined ? { date: body.date } : {}),
+        date,
+        amountCents,
         ...(body.note !== undefined ? { note: body.note } : {}),
-        ...(body.amount !== undefined ? { amountCents: amountToCents(body.amount, 'amount') } : {}),
+        ...(material ? initialStatus(member.id, to, info) : {}),
       })
       .where(eq(settlements.id, settlementId))
       .returning()
@@ -145,8 +178,8 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
       payload: {
         ...(row!.note ? { description: row!.note } : {}),
         amountCents: row!.amountCents,
-        fromName: names.get(from)!,
-        targetName: names.get(to)!,
+        fromName: info.get(from)!.name,
+        targetName: info.get(to)!.name,
       },
     })
     return settlementJson(row!)
@@ -160,10 +193,72 @@ settlementsRouter.patch('/:settlementId', async (req, res) => {
   res.json(updated)
 })
 
-settlementsRouter.delete('/:settlementId', async (req, res) => {
+/**
+ * The payee's answer to a recorded payment. Open to every role: being paid
+ * does not depend on edit rights, and a viewer can be the one owed money.
+ * Confirm works on a pending or disputed payment, dispute on a pending or
+ * confirmed one; repeating the current status changes nothing.
+ */
+for (const [path, status] of [
+  ['confirm', 'confirmed'],
+  ['dispute', 'disputed'],
+] as const) {
+  settlementsRouter.post(`/:settlementId/${path}`, async (req, res) => {
+    const member = currentTripMember(req)
+    const tripId = member.tripId
+    const settlementId = uuidOr404(req.params.settlementId)
+
+    const result = await db.transaction(async (tx) => {
+      await lockTrip(tx, tripId)
+      const [existing] = await tx
+        .select()
+        .from(settlements)
+        .where(and(eq(settlements.id, settlementId), eq(settlements.tripId, tripId)))
+      if (!existing) throw notFound()
+      if (existing.toMember !== member.id) {
+        throw new ApiError(403, `Only the person who was paid can ${path} this payment`)
+      }
+      if (existing.status === status) return { json: settlementJson(existing), changed: false }
+
+      const [row] = await tx
+        .update(settlements)
+        .set({ status, confirmedAt: status === 'confirmed' ? new Date() : null })
+        .where(eq(settlements.id, settlementId))
+        .returning()
+      const info = await tripMemberInfo(tx, tripId)
+      await recordChange(tx, {
+        tripId,
+        actor: actorOf(member),
+        type: status === 'confirmed' ? 'settlement.confirmed' : 'settlement.disputed',
+        refId: settlementId,
+        changes: [
+          rowChange('settlement', settlementId, settlementSnap(existing), settlementSnap(row!)),
+        ],
+        payload: {
+          ...(row!.note ? { description: row!.note } : {}),
+          amountCents: row!.amountCents,
+          fromName: info.get(row!.fromMember)?.name ?? 'Someone',
+          targetName: info.get(row!.toMember)?.name ?? 'Someone',
+        },
+      })
+      return { json: settlementJson(row!), changed: true }
+    })
+    if (result.changed) {
+      void publishToTrip(tripId, {
+        type: 'settlement:upsert',
+        tripId,
+        origin: origin(req),
+        settlement: result.json,
+      })
+    }
+    res.json(result.json)
+  })
+}
+
+settlementsRouter.delete('/:settlementId', requireRole('editor'), async (req, res) => {
   const member = currentTripMember(req)
   const tripId = member.tripId
-  const settlementId = uuidOr404(req.params.settlementId)
+  const settlementId = uuidOr404(req.params.settlementId as string)
   await db.transaction(async (tx) => {
     await lockTrip(tx, tripId)
     const [deleted] = await tx

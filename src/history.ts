@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
-import { centsToDollars, type MemberRole } from './constants.js'
+import { centsToDollars, type MemberRole, type SettlementStatus } from './constants.js'
 import type { Tx } from './db/index.js'
 import {
   charges,
@@ -63,6 +63,11 @@ export type SettlementSnap = {
   date: string
   note: string
   amountCents: number
+  // Optional: snapshots taken before payment confirmation existed lack them,
+  // and restoring one falls back to the column defaults (confirmed).
+  status?: SettlementStatus
+  recordedBy?: string | null
+  confirmedAt?: string | null
   createdAt: string
 }
 
@@ -150,6 +155,9 @@ export function settlementSnap(row: typeof settlements.$inferSelect): Settlement
     date: row.date,
     note: row.note,
     amountCents: row.amountCents,
+    status: row.status,
+    recordedBy: row.recordedBy,
+    confirmedAt: row.confirmedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   }
 }
@@ -263,6 +271,11 @@ function sameSnap(a: SnapOf[Entity] | null, b: SnapOf[Entity] | null): boolean {
 
 function canonical(snap: SnapOf[Entity] | null): string {
   if (snap === null) return 'null'
+  // Settlement snapshots from before payment confirmation carry no status;
+  // they mean exactly what the migration's defaults mean, so compare as such.
+  if ('fromMember' in snap && 'date' in snap) {
+    snap = { status: 'confirmed', recordedBy: null, confirmedAt: null, ...snap }
+  }
   const normalized =
     'participants' in snap
       ? {
@@ -471,7 +484,13 @@ async function writeRow(
         await tx.delete(settlements).where(eq(settlements.id, id))
         return
       }
-      const { createdAt, ...fields } = target as SettlementSnap
+      const { createdAt, confirmedAt, ...rest } = target as SettlementSnap
+      const fields = {
+        ...rest,
+        ...(confirmedAt !== undefined
+          ? { confirmedAt: confirmedAt === null ? null : new Date(confirmedAt) }
+          : {}),
+      }
       if (current) await tx.update(settlements).set(fields).where(eq(settlements.id, id))
       else {
         await tx
@@ -627,6 +646,7 @@ export function snapJson(
         date: s.date,
         note: s.note,
         amount: centsToDollars(s.amountCents),
+        status: s.status ?? 'confirmed',
       }
     }
     case 'member': {
