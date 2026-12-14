@@ -3,7 +3,7 @@ import request from 'supertest'
 import { describe, expect, it } from 'vitest'
 import { COVER_GRADIENTS } from '../src/constants.js'
 import { db } from '../src/db/index.js'
-import { tripInvites } from '../src/db/schema.js'
+import { tripInvites, tripMembers } from '../src/db/schema.js'
 import {
   app,
   createTrip,
@@ -69,24 +69,80 @@ describe('invites', () => {
     expect(bobTrips.body).toHaveLength(1)
   })
 
-  it('adds a fresh member if the targeted ghost was already claimed', async () => {
+  it('spends a claim link once its ghost is claimed', async () => {
     const alice = await registerUser('Alice')
     const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
-    const invite1 = await alice.agent
+    const invite = await alice.agent
       .post(`/api/trips/${trip.id}/invites`)
-      .send({ claimMemberId: ghostIds[0] })
-    const invite2 = await alice.agent
-      .post(`/api/trips/${trip.id}/invites`)
-      .send({ claimMemberId: ghostIds[0] })
+      .send({ claimMemberId: ghostIds[0], email: 'bob@example.com' })
 
     const bob = await registerUser('Bob')
-    await bob.agent.post(`/api/invites/${invite1.body.code}/accept`)
+    expect((await bob.agent.post(`/api/invites/${invite.body.code}/accept`)).status).toBe(200)
+
+    // Forwarded on, the link no longer lets anyone in as a new editor.
     const carol = await registerUser('Carol')
-    const accepted = await carol.agent.post(`/api/invites/${invite2.body.code}/accept`)
-    expect(accepted.status).toBe(200)
-    // Ghost was taken, so Carol lands as a brand-new member.
-    expect(accepted.body.people).toHaveLength(trip.people.length + 1)
-    expect(accepted.body.people.map((p: { name: string }) => p.name)).toContain('Carol')
+    expect((await request(app).get(`/api/invites/${invite.body.code}`)).status).toBe(404)
+    expect((await carol.agent.post(`/api/invites/${invite.body.code}/accept`)).status).toBe(404)
+    expect((await carol.agent.get('/api/trips')).body).toEqual([])
+    // And it drops off the owner's list of live links.
+    expect((await alice.agent.get(`/api/trips/${trip.id}/invites`)).body.items).toEqual([])
+  })
+
+  it('refuses a claim link whose ghost was claimed some other way', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+    const bob = await registerUser('Bob')
+    await db.update(tripMembers).set({ userId: bob.id }).where(eq(tripMembers.id, ghostIds[0]!))
+
+    const carol = await registerUser('Carol')
+    expect((await request(app).get(`/api/invites/${invite.body.code}`)).status).toBe(404)
+    expect((await carol.agent.post(`/api/invites/${invite.body.code}/accept`)).status).toBe(404)
+  })
+
+  it('keeps one live claim link per ghost', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 2)
+    const first = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+    const other = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[1] })
+    const plain = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+    const second = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+    expect(second.body.claimMemberId).toBe(ghostIds[0])
+
+    expect((await request(app).get(`/api/invites/${first.body.code}`)).status).toBe(404)
+    const listed = await alice.agent.get(`/api/trips/${trip.id}/invites`)
+    expect(
+      listed.body.items.map((i: { code: string; claimMemberId: string | null }) => [
+        i.code,
+        i.claimMemberId,
+      ]),
+    ).toEqual([
+      [second.body.code, ghostIds[0]],
+      [plain.body.code, null],
+      [other.body.code, ghostIds[1]],
+    ])
+  })
+
+  it("revokes a ghost's claim links when the ghost is removed", async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0] })
+    const removed = await alice.agent.delete(`/api/trips/${trip.id}/members/${ghostIds[0]}`)
+    expect(removed.status).toBe(204)
+
+    const bob = await registerUser('Bob')
+    expect((await bob.agent.post(`/api/invites/${invite.body.code}/accept`)).status).toBe(404)
+    expect((await alice.agent.get(`/api/trips/${trip.id}/invites`)).body.items).toEqual([])
   })
 
   it('rejects claim invites for non-ghost members', async () => {
@@ -176,7 +232,34 @@ describe('invites', () => {
       claimName: null,
       role: 'viewer',
       expiresAt: invite.body.expiresAt,
+      sentTo: null,
+      sentToYou: null,
     })
+  })
+
+  it('tells a signed-in visitor whether an emailed invite was sent to them', async () => {
+    const alice = await registerUser('Alice')
+    const { trip, ghostIds } = await createTripWithGhosts(alice, 1)
+    const bob = await registerUser('Bob')
+    const invite = await alice.agent
+      .post(`/api/trips/${trip.id}/invites`)
+      .send({ claimMemberId: ghostIds[0], email: bob.email.toUpperCase() })
+    const url = `/api/invites/${invite.body.code}`
+    const masked = `${bob.email[0]}•••${bob.email.slice(bob.email.indexOf('@'))}`
+
+    const anon = await request(app).get(url)
+    expect(anon.body.sentTo).toBe(masked)
+    expect(anon.body.sentToYou).toBeNull()
+    expect(JSON.stringify(anon.body)).not.toContain(bob.email)
+    expect((await bob.agent.get(url)).body.sentToYou).toBe(true)
+    const carol = await registerUser('Carol')
+    expect((await carol.agent.get(url)).body.sentToYou).toBe(false)
+
+    // A link that was never emailed has nobody to compare against.
+    const plain = await alice.agent.post(`/api/trips/${trip.id}/invites`).send({})
+    const res = await carol.agent.get(`/api/invites/${plain.body.code}`)
+    expect(res.body.sentTo).toBeNull()
+    expect(res.body.sentToYou).toBeNull()
   })
 
   it('caps preview avatars at five while counting every member', async () => {

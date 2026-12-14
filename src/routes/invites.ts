@@ -6,7 +6,7 @@ import { COVER_GRADIENTS } from '../constants.js'
 import { db } from '../db/index.js'
 import { tripInvites, tripMembers, trips, users } from '../db/schema.js'
 import { notFound } from '../errors.js'
-import { currentUser, requireUser } from '../auth/middleware.js'
+import { currentUser, optionalUser, requireUser } from '../auth/middleware.js'
 import { loadTripJson } from '../serialize.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
 import { nextColor } from './members.js'
@@ -48,9 +48,11 @@ function maskName(name: string): string {
 /**
  * Public preview for invite links: enough to render a trip card so the
  * recipient can see what they're joining before signing in. Leaves out the
- * trip id, amounts, emails and account ids.
+ * trip id, amounts, emails and account ids. A signed-in visitor also learns
+ * whether an emailed invite was addressed to them, so the join page can say so
+ * before they claim someone else's spot.
  */
-invitesRouter.get('/:code', async (req, res) => {
+invitesRouter.get('/:code', optionalUser, async (req, res) => {
   const code = validCode(req.params.code)
 
   const [invite] = await db
@@ -60,6 +62,7 @@ invitesRouter.get('/:code', async (req, res) => {
       expiresAt: tripInvites.expiresAt,
       revokedAt: tripInvites.revokedAt,
       role: tripInvites.role,
+      email: tripInvites.email,
       tripName: trips.name,
       location: trips.location,
       startDate: trips.startDate,
@@ -84,10 +87,12 @@ invitesRouter.get('/:code', async (req, res) => {
   let claimName: string | null = null
   if (invite.claimMemberId) {
     const [claim] = await db
-      .select({ name: tripMembers.name })
+      .select({ name: tripMembers.name, userId: tripMembers.userId })
       .from(tripMembers)
       .where(eq(tripMembers.id, invite.claimMemberId))
-    claimName = claim ? maskName(claim.name) : null
+    // A spot someone already took is a spent link, like accept treats it.
+    if (!claim || claim.userId) throw notFound()
+    claimName = maskName(claim.name)
   }
 
   res.json({
@@ -108,13 +113,17 @@ invitesRouter.get('/:code', async (req, res) => {
     // So the join screen can say up front whether this is view-only.
     role: invite.role,
     expiresAt: invite.expiresAt,
+    // Masked like a ghost name: the link may have been forwarded.
+    sentTo: invite.email ? maskName(invite.email) : null,
+    sentToYou: invite.email && req.user ? req.user.email.toLowerCase() === invite.email : null,
   })
 })
 
 /**
- * Joins the invite's trip. If the invite targets a ghost member that is still
- * unclaimed, the accepting user claims that row so its expense history
- * attaches to them; otherwise they are added as a new member.
+ * Joins the invite's trip. A claim invite hands its ghost member to the
+ * accepting user, so the ghost's expense history attaches to them; a plain
+ * invite adds a new member. A claim invite is spent once its ghost is claimed
+ * (or removed): it must not quietly turn into an open editor link.
  */
 invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
   const user = currentUser(req)
@@ -135,27 +144,30 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
     // link never steals the ghost row.
     if (existing) return loadTripJson(tx, invite.tripId)
 
-    let memberColor: number | null = null
+    let memberColor: number
     let change
     if (invite.claimMemberId) {
-      // Guarded update: only claims while the row is still a ghost, so a
-      // concurrent accept cannot steal an already-claimed member. The ghost's
+      // Only claims while the row is still a ghost; the trip lock above keeps
+      // a concurrent accept from claiming it in between. The ghost's
       // placeholder name (often an email) gives way to the account's name.
       const [ghost] = await tx
         .select()
         .from(tripMembers)
         .where(and(eq(tripMembers.id, invite.claimMemberId), isNull(tripMembers.userId)))
-      if (ghost) {
-        const [updated] = await tx
-          .update(tripMembers)
-          .set({ userId: user.id, name: user.displayName, role: invite.role })
-          .where(eq(tripMembers.id, ghost.id))
-          .returning()
-        memberColor = updated!.color
-        change = rowChange('member', ghost.id, memberSnap(ghost), memberSnap(updated!))
-      }
-    }
-    if (memberColor === null) {
+      if (!ghost) throw notFound()
+      const [updated] = await tx
+        .update(tripMembers)
+        .set({ userId: user.id, name: user.displayName, role: invite.role })
+        .where(eq(tripMembers.id, ghost.id))
+        .returning()
+      memberColor = updated!.color
+      change = rowChange('member', ghost.id, memberSnap(ghost), memberSnap(updated!))
+      // Every link for this spot is spent now, including copies in other inboxes.
+      await tx
+        .update(tripInvites)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(tripInvites.claimMemberId, ghost.id), isNull(tripInvites.revokedAt)))
+    } else {
       const [{ value: memberCount }] = (await tx
         .select({ value: count() })
         .from(tripMembers)
@@ -180,7 +192,7 @@ invitesRouter.post('/:code/accept', requireUser, async (req, res) => {
       actor: { userId: user.id, name: user.displayName, color: memberColor },
       type: 'member.joined',
       // Logged for the record only: history never touches account members.
-      changes: change ? [change] : [],
+      changes: [change],
     })
     return loadTripJson(tx, invite.tripId)
   })

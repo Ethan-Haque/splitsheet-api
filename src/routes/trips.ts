@@ -396,7 +396,8 @@ async function emailInvite(
 /**
  * The owner mints join codes, optionally emailing one. Plain links default to
  * view-only so a leaked link can't be used to edit; claim links stand in for
- * someone already on the sheet, so they default to editor.
+ * someone already on the sheet, so they default to editor. A ghost has at most
+ * one live claim link: minting a new one revokes the last.
  */
 tripRouter.post('/invites', requireRole('owner'), limitIfEmailing, async (req, res) => {
   const member = currentTripMember(req)
@@ -422,24 +423,36 @@ tripRouter.post('/invites', requireRole('owner'), limitIfEmailing, async (req, r
   const expiresAt = body.expiresInDays
     ? new Date(Date.now() + body.expiresInDays * 24 * 60 * 60 * 1000)
     : null
-  const [invite] = await db
-    .insert(tripInvites)
-    .values({
-      tripId: member.tripId,
-      code: randomBytes(16).toString('base64url'),
-      createdBy: user.id,
-      expiresAt,
-      claimMemberId: body.claimMemberId ?? null,
-      role: body.role ?? (body.claimMemberId ? 'editor' : 'viewer'),
-      email: body.email ?? null,
-    })
-    .returning()
+  const invite = await db.transaction(async (tx) => {
+    if (body.claimMemberId) {
+      await tx
+        .update(tripInvites)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(eq(tripInvites.claimMemberId, body.claimMemberId), isNull(tripInvites.revokedAt)),
+        )
+    }
+    const [row] = await tx
+      .insert(tripInvites)
+      .values({
+        tripId: member.tripId,
+        code: randomBytes(16).toString('base64url'),
+        createdBy: user.id,
+        expiresAt,
+        claimMemberId: body.claimMemberId ?? null,
+        role: body.role ?? (body.claimMemberId ? 'editor' : 'viewer'),
+        email: body.email ?? null,
+      })
+      .returning()
+    return row
+  })
   if (body.email) await emailInvite(member.tripId, user.displayName, body.email, invite!.code)
   res.status(201).json({
     code: invite!.code,
     expiresAt: invite!.expiresAt,
     role: invite!.role,
     email: invite!.email,
+    claimMemberId: invite!.claimMemberId,
   })
 })
 
@@ -479,7 +492,6 @@ tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
       createdAt: tripInvites.createdAt,
       claimMemberId: tripInvites.claimMemberId,
       claimName: tripMembers.name,
-      claimUserId: tripMembers.userId,
     })
     .from(tripInvites)
     .leftJoin(tripMembers, eq(tripMembers.id, tripInvites.claimMemberId))
@@ -498,9 +510,10 @@ tripRouter.get('/invites', requireRole('owner'), async (req, res) => {
       email: r.email,
       expiresAt: r.expiresAt,
       createdAt: r.createdAt,
-      // Only while the placeholder is still unclaimed; after that the link
-      // just adds a new member.
-      claimName: r.claimMemberId && !r.claimUserId ? r.claimName : null,
+      // Claiming, removing or re-inviting a ghost revokes its links, so a
+      // live claim link always points at a ghost still waiting to be claimed.
+      claimMemberId: r.claimMemberId,
+      claimName: r.claimName,
     })),
   })
 })

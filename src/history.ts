@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { centsToDollars, type MemberRole } from './constants.js'
 import type { Tx } from './db/index.js'
 import {
@@ -6,6 +6,7 @@ import {
   expenseParticipants,
   expenses,
   settlements,
+  tripInvites,
   tripMembers,
   trips,
 } from './db/schema.js'
@@ -481,6 +482,11 @@ async function writeRow(
     }
     case 'member': {
       if (!target) {
+        // As on member removal: a claim link must not outlive its ghost.
+        await tx
+          .update(tripInvites)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(tripInvites.claimMemberId, id), isNull(tripInvites.revokedAt)))
         await tx.delete(tripMembers).where(eq(tripMembers.id, id))
         return
       }

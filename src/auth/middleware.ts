@@ -25,6 +25,18 @@ export async function requireUser(req: Request, _res: Response, next: NextFuncti
   next()
 }
 
+/** Attaches the user when there is a valid session; never refuses the request. */
+export async function optionalUser(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const token = readSessionCookie(req)
+  const user = token ? await validateSessionToken(token) : null
+  if (user) req.user = user
+  next()
+}
+
 /** The authenticated user attached by `requireUser`. */
 export function currentUser(req: Request): SessionUser {
   if (!req.user) throw new ApiError(401, 'Authentication required')

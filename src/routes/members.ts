@@ -1,4 +1,4 @@
-import { and, eq, or } from 'drizzle-orm'
+import { and, eq, isNull, or } from 'drizzle-orm'
 import { Router } from 'express'
 import { z } from 'zod'
 import { db } from '../db/index.js'
@@ -7,6 +7,7 @@ import {
   expenseParticipants,
   expenses,
   settlements,
+  tripInvites,
   tripMembers,
   trips,
   users,
@@ -247,6 +248,12 @@ membersRouter.delete('/:memberId', requireRole('owner'), async (req, res) => {
 
   await db.transaction(async (tx) => {
     await lockTrip(tx, tripId)
+    // Before the delete: the FK would null claimMemberId and leave each link
+    // live as a plain join link with the claim's editor role.
+    await tx
+      .update(tripInvites)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(tripInvites.claimMemberId, memberId), isNull(tripInvites.revokedAt)))
     await tx.delete(tripMembers).where(eq(tripMembers.id, memberId))
     await recordChange(tx, {
       tripId,
