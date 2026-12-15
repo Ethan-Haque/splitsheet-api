@@ -7,6 +7,7 @@ import {
   type MemberRole,
   type SettlementStatus,
 } from './constants.js'
+import { itemsToJson, originalToJson, type ItemsJson, type OriginalJson } from './expense-extras.js'
 import { db, type Db, type Tx } from './db/index.js'
 import {
   charges,
@@ -46,6 +47,10 @@ export type ExpenseJson = {
   splits?: Record<string, number>
   /** Path to an uploaded receipt image; absent when there is none. */
   receiptUrl?: string
+  /** The itemized bill the exact split came from; absent when not itemized. */
+  items?: ItemsJson
+  /** What was paid in a foreign currency; absent when paid in the trip currency. */
+  original?: OriginalJson
 }
 
 /** The per-participant columns needed to serialize an expense's split. */
@@ -155,6 +160,7 @@ export function expenseJson(
       participants.map((p) => [p.memberId, centsToDollars(p.amountCents ?? 0)]),
     )
   }
+  const original = originalToJson(row)
   return {
     id: row.id,
     date: row.date,
@@ -166,6 +172,8 @@ export function expenseJson(
     splitMode: row.splitMode,
     ...(splits ? { splits } : {}),
     ...(row.receiptUrl ? { receiptUrl: row.receiptUrl } : {}),
+    ...(row.items ? { items: itemsToJson(row.items) } : {}),
+    ...(original ? { original } : {}),
   }
 }
 

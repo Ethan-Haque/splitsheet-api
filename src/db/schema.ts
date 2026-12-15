@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm'
 import {
   bigserial,
+  char,
   check,
   date,
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -15,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { ItemsDb } from '../expense-extras.js'
 import {
   CATEGORIES,
   MEMBER_ROLES,
@@ -193,11 +196,22 @@ export const expenses = pgTable(
     splitMode: splitModeEnum('split_mode').notNull().default('equal'),
     // Path to an uploaded receipt image (/uploads/receipts/…); null if none.
     receiptUrl: text('receipt_url'),
+    // The itemized bill the exact split was built from; display only.
+    items: jsonb('items').$type<ItemsDb>(),
+    // Set when the expense was paid in another currency: amount_cents is this
+    // converted to the trip currency at fx_rate. Display only.
+    originalAmountCents: integer('original_amount_cents'),
+    originalCurrency: char('original_currency', { length: 3 }),
+    fxRate: numeric('fx_rate', { precision: 18, scale: 8 }),
     ...timestamps,
   },
   (t) => [
     index('expenses_trip_date_idx').on(t.tripId, t.date),
     check('expenses_amount_positive', sql`${t.amountCents} > 0`),
+    check(
+      'expenses_original_all_or_none',
+      sql`(${t.originalAmountCents} IS NULL AND ${t.originalCurrency} IS NULL AND ${t.fxRate} IS NULL) OR (${t.originalAmountCents} > 0 AND ${t.originalCurrency} IS NOT NULL AND ${t.fxRate} > 0)`,
+    ),
   ],
 )
 

@@ -11,6 +11,7 @@ import {
   trips,
 } from './db/schema.js'
 import { ApiError } from './errors.js'
+import { itemsToJson, originalToJson, type ItemsDb } from './expense-extras.js'
 
 /**
  * Revision history. Every logged mutation stores the rows it touched as
@@ -45,6 +46,11 @@ export type ExpenseSnap = {
   amountCents: number
   splitMode: (typeof expenses.$inferSelect)['splitMode']
   receiptUrl: string | null
+  /** Absent in snaps recorded before itemized and converted expenses existed. */
+  items?: ItemsDb | null
+  originalAmountCents?: number | null
+  originalCurrency?: string | null
+  fxRate?: string | null
   createdAt: string
   participants: ParticipantSnap[]
 }
@@ -129,6 +135,10 @@ export function expenseSnap(
     amountCents: row.amountCents,
     splitMode: row.splitMode,
     receiptUrl: row.receiptUrl,
+    items: row.items,
+    originalAmountCents: row.originalAmountCents,
+    originalCurrency: row.originalCurrency,
+    fxRate: row.fxRate,
     createdAt: row.createdAt.toISOString(),
     participants: participants.map((p) => ({
       memberId: p.memberId,
@@ -458,7 +468,15 @@ async function writeRow(
         await tx.delete(expenses).where(eq(expenses.id, id))
         return
       }
-      const { participants, createdAt, ...fields } = target as ExpenseSnap
+      const { participants, createdAt, ...snapFields } = target as ExpenseSnap
+      // Older snaps lack the optional columns; restoring one clears them.
+      const fields = {
+        ...snapFields,
+        items: snapFields.items ?? null,
+        originalAmountCents: snapFields.originalAmountCents ?? null,
+        originalCurrency: snapFields.originalCurrency ?? null,
+        fxRate: snapFields.fxRate ?? null,
+      }
       if (current) {
         await tx.update(expenses).set(fields).where(eq(expenses.id, id))
         await tx.delete(expenseParticipants).where(eq(expenseParticipants.expenseId, id))
@@ -627,6 +645,12 @@ export function snapJson(
               }
             : {}),
         receiptUrl: e.receiptUrl,
+        items: e.items ? itemsToJson(e.items) : null,
+        original: originalToJson({
+          originalAmountCents: e.originalAmountCents ?? null,
+          originalCurrency: e.originalCurrency ?? null,
+          fxRate: e.fxRate ?? null,
+        }),
       }
     }
     case 'charge': {

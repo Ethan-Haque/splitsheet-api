@@ -8,6 +8,15 @@ import { expenseParticipants, expenses } from '../db/schema.js'
 import { notFound, validationError } from '../errors.js'
 import { currentTripMember, requireRole, uuidOr404 } from '../auth/middleware.js'
 import { expenseJson, type ExpenseJson, type ParticipantRow } from '../serialize.js'
+import {
+  NO_ORIGINAL,
+  itemsSchema,
+  itemsToDb,
+  originalSchema,
+  originalToDb,
+  type ItemsDb,
+  type OriginalDb,
+} from '../expense-extras.js'
 import { origin, publishToTrip } from '../realtime/registry.js'
 import {
   expenseSnap,
@@ -46,6 +55,10 @@ const expenseBodySchema = z.object({
     .regex(/^\/uploads\/receipts\/[A-Za-z0-9._-]+$/, 'Invalid receipt')
     .nullable()
     .optional(),
+  // The itemized bill an exact split was built from; null clears it.
+  items: itemsSchema.nullable().optional(),
+  // Set when paid in another currency; `amount` is then the converted value.
+  original: originalSchema.nullable().optional(),
 })
 
 type ExpenseBody = z.infer<typeof expenseBodySchema>
@@ -137,6 +150,16 @@ async function insertExpense(
   const amountCents = amountToCents(body.amount, `${fieldPrefix}amount`)
   const splitMode = body.splitMode ?? 'equal'
   const rows = participantRows(splitMode, participants, body.splits, amountCents, fieldPrefix)
+  const original = body.original ? originalToDb(body.original, amountCents, fieldPrefix) : NO_ORIGINAL
+  const items = body.items
+    ? itemsToDb(
+        body.items,
+        participants,
+        original.originalAmountCents ?? amountCents,
+        splitMode,
+        fieldPrefix,
+      )
+    : null
 
   const [expense] = await tx
     .insert(expenses)
@@ -149,6 +172,8 @@ async function insertExpense(
       amountCents,
       splitMode,
       receiptUrl: body.receiptUrl ?? null,
+      items,
+      ...original,
     })
     .returning()
   await tx.insert(expenseParticipants).values(participantValues(expense!.id, rows))
@@ -295,6 +320,40 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
       effectiveAmountCents,
     )
 
+    // A patch that touches the money but not these fields drops them, since
+    // they no longer describe the expense.
+    const moneyChanged =
+      body.amount !== undefined ||
+      body.splitMode !== undefined ||
+      body.splits !== undefined ||
+      body.participants !== undefined
+    const existingOriginal: OriginalDb = {
+      originalAmountCents: existing.originalAmountCents,
+      originalCurrency: existing.originalCurrency,
+      fxRate: existing.fxRate,
+    }
+    const effectiveOriginal: OriginalDb =
+      body.original !== undefined
+        ? body.original
+          ? originalToDb(body.original, effectiveAmountCents)
+          : NO_ORIGINAL
+        : body.amount !== undefined
+          ? NO_ORIGINAL
+          : existingOriginal
+    const effectiveItems: ItemsDb | null =
+      body.items !== undefined
+        ? body.items
+          ? itemsToDb(
+              body.items,
+              effectiveParticipants,
+              effectiveOriginal.originalAmountCents ?? effectiveAmountCents,
+              effectiveMode,
+            )
+          : null
+        : moneyChanged || body.original !== undefined
+          ? null
+          : existing.items
+
     const [expense] = await tx
       .update(expenses)
       .set({
@@ -305,6 +364,8 @@ expensesRouter.patch('/:expenseId', async (req, res) => {
         ...(body.receiptUrl !== undefined ? { receiptUrl: body.receiptUrl } : {}),
         amountCents: effectiveAmountCents,
         splitMode: effectiveMode,
+        items: effectiveItems,
+        ...effectiveOriginal,
       })
       .where(eq(expenses.id, expenseId))
       .returning()
