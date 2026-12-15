@@ -15,7 +15,7 @@ beforeEach(async () => {
     TRUNCATE TABLE
       trip_invites, expense_comments, expense_participants, expenses,
       charges, settlements, activity_log, trip_members, trips,
-      friendships, email_tokens, sessions, users
+      friendships, email_tokens, sessions, users, receipt_scan_usage
     CASCADE
   `)
 })

@@ -29,7 +29,12 @@ import { origin, publishToTrip, sendToUser } from '../realtime/registry.js'
 import { RECEIPT_URL_PREFIX, receiptUpload, unlinkReceipts } from '../storage.js'
 import { appLink, sendMail } from '../mail/index.js'
 import { addedToTripMail, tripInviteMail } from '../mail/templates.js'
-import { inviteEmailLimiter, receiptUploadLimiter } from '../middleware/rate-limit.js'
+import {
+  inviteEmailLimiter,
+  receiptScanLimiter,
+  receiptUploadLimiter,
+} from '../middleware/rate-limit.js'
+import { scanReceipt } from '../vision.js'
 import { clearTripPresence, presenceRouter } from '../realtime/presence.js'
 import { colorSchema, dateSchema, nameSchema } from '../validation.js'
 import { parseLimit } from './activity.js'
@@ -552,6 +557,17 @@ tripRouter.post(
     res.status(201).json({ url: `${RECEIPT_URL_PREFIX}${req.file.filename}` })
   },
 )
+
+const scanBodySchema = z.object({
+  url: z.string().regex(/^\/uploads\/receipts\/[A-Za-z0-9._-]+$/, 'Invalid receipt'),
+})
+
+// Reads an uploaded receipt into draft bill lines. Nothing is saved: the
+// client puts the result in its Items form for the user to check and assign.
+tripRouter.post('/receipts/scan', requireRole('editor'), receiptScanLimiter, async (req, res) => {
+  const { url } = scanBodySchema.parse(req.body)
+  res.json(await scanReceipt(url))
+})
 
 tripRouter.use('/presence', presenceRouter)
 tripRouter.use('/history', historyRouter)

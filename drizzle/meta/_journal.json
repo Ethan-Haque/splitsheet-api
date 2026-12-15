@@ -99,6 +99,13 @@
       "when": 1797295230981,
       "tag": "0013_reminders_pay_info",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797303435699,
+      "tag": "0014_receipt_scan_usage",
+      "breakpoints": true
     }
   ]
 }

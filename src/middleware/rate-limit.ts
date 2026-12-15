@@ -115,3 +115,14 @@ export const receiptUploadLimiter = limiter(
   'Too many uploads. Try again in a few minutes.',
   true,
 )
+
+/**
+ * Each scan spends one of the month's free Vision units, so one account
+ * can't burn through the shared monthly cap in an afternoon.
+ */
+export const receiptScanLimiter = limiter(
+  15 * 60_000,
+  20,
+  'Too many scans. Try again in a few minutes.',
+  true,
+)

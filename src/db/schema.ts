@@ -429,3 +429,13 @@ export const paymentReminders = pgTable(
     index('payment_reminders_pair_idx').on(t.tripId, t.fromMember, t.toMember, t.createdAt),
   ],
 )
+
+/**
+ * Receipt scans sent to Google Cloud Vision, one row per calendar month (UTC,
+ * 'YYYY-MM'). Vision's free tier is 1,000 units a month per billing account,
+ * so the scan route stops at VISION_MONTHLY_CAP before a bill can start.
+ */
+export const receiptScanUsage = pgTable('receipt_scan_usage', {
+  month: char('month', { length: 7 }).primaryKey(),
+  count: integer('count').notNull().default(0),
+})

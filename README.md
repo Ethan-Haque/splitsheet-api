@@ -15,7 +15,7 @@ It gives the [web app](https://github.com/Ethan-Haque/splitsheet-web) real accou
 - **Split modes**: equal, by share weights, or exact amounts that must add up to the total.
 - **Charges and settlements** for one-off debts and recorded payments.
 - **Budgets**: a trip total plus optional per-category caps.
-- **Receipt uploads** attached to expenses.
+- **Receipt uploads** attached to expenses, and **receipt scanning** (Google Cloud Vision OCR) that reads a photo into draft bill lines, tax and tip.
 - **Comments** on individual expenses.
 - **Live updates and presence over SSE**: who's viewing, and which field they're editing.
 - **Activity feed**, written in the same transaction as the change it describes.
@@ -64,6 +64,8 @@ src/
   serialize.ts    DB rows -> the frontend's Trip shape
   activity.ts     activity log + history snapshots
   storage.ts      receipt uploads (multer)
+  vision.ts       receipt scanning: Vision call + monthly cap
+  receipt-parse.ts  OCR words -> bill lines, tax, tip, total
 test/             vitest + supertest, one file per area
 ```
 
@@ -116,6 +118,7 @@ POST   /api/trips/:id/settlements    {from, to, date, note?, amount}
 PATCH  /api/trips/:id/settlements/:sid
 DELETE /api/trips/:id/settlements/:sid
 POST   /api/trips/:id/receipts       multipart {file} -> {url}; JPEG/PNG/WebP up to 5 MB
+POST   /api/trips/:id/receipts/scan  {url} -> {merchant, lines[{name,amount}], tax, tip, total}; editor+, 503 without GOOGLE_VISION_API_KEY
 
 GET    /api/trips/:id/expenses/:eid/comments
 POST   /api/trips/:id/expenses/:eid/comments   {body}, max 2000 chars
@@ -157,7 +160,7 @@ Presence lives only in memory. Clients send a heartbeat with what they're lookin
 ## Security notes
 
 - Passwords are hashed with argon2. Session tokens are random and only their SHA-256 is stored. Cookies are `httpOnly` and `SameSite=Lax` with a sliding 30-day expiry, and expired sessions are swept every hour.
-- Rate limits: login 10 per 15 min, register 5 per hour, verify-resend and forgot-password 5 per 15 min (per IP). Per account: friend add/lookup 30 per 15 min, invite emails 30 per hour, receipt uploads 60 per 15 min. Counts are in memory, which is fine for a single instance.
+- Rate limits: login 10 per 15 min, register 5 per hour, verify-resend and forgot-password 5 per 15 min (per IP). Per account: friend add/lookup 30 per 15 min, invite emails 30 per hour, receipt uploads 60 per 15 min, receipt scans 20 per 15 min. Scans also stop at `VISION_MONTHLY_CAP` (default 900) per calendar month, counted in Postgres, to stay inside Vision's 1,000 free units. Counts are in memory, which is fine for a single instance.
 - Unknown emails still run an argon2 verify at login, so response time doesn't reveal which accounts exist.
 - Receipts get random UUID filenames and are served with `nosniff`. The URL is the only protection, which is acceptable for receipt photos. Files are removed when their expense or trip is deleted.
 - CSRF protection comes from `SameSite=Lax` plus an exact-origin CORS allowlist. Putting the app and API on different sites (`COOKIE_SAMESITE=none`) would need a CSRF token first.

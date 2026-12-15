@@ -51,3 +51,16 @@ export const config = {
   // The frontend that email links point at.
   appUrl: (process.env.APP_URL ?? 'http://localhost:3100').replace(/\/+$/, ''),
 } as const
+
+/**
+ * Receipt scanning through Google Cloud Vision OCR. Mutable (not `as const`)
+ * so tests can switch it on and point it at a stub.
+ */
+export const vision = {
+  // Optional: without a key the scan route answers 503 and the app hides the
+  // button. Restrict the key to the Cloud Vision API in the GCP console.
+  apiKey: process.env.GOOGLE_VISION_API_KEY || undefined,
+  // Scans allowed per calendar month, kept under Vision's 1,000 free units.
+  monthlyCap: Number(process.env.VISION_MONTHLY_CAP ?? 900),
+  apiUrl: process.env.VISION_API_URL ?? 'https://vision.googleapis.com/v1/images:annotate',
+}
