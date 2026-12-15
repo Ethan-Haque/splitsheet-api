@@ -92,6 +92,13 @@
       "when": 1797294540621,
       "tag": "0012_expense_items_currency",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797295230981,
+      "tag": "0013_reminders_pay_info",
+      "breakpoints": true
     }
   ]
 }

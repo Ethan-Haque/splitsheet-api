@@ -52,6 +52,8 @@ export const users = pgTable(
     displayName: text('display_name').notNull(),
     // Null until the emailed link is followed; login refuses unverified accounts.
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+    // Free text telling trip-mates how to pay this user (e.g. an e-Transfer address).
+    payInfo: text('pay_info'),
     ...timestamps,
   },
   (t) => [uniqueIndex('users_email_unique').on(t.email)],
@@ -402,4 +404,28 @@ export const tripInvites = pgTable(
     ...timestamps,
   },
   (t) => [uniqueIndex('trip_invites_code_unique').on(t.code)],
+)
+
+/** A "you owe me" nudge, kept so one pair can't be nudged more than once a day. */
+export const paymentReminders = pgTable(
+  'payment_reminders',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    fromMember: uuid('from_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'cascade' }),
+    toMember: uuid('to_member')
+      .notNull()
+      .references(() => tripMembers.id, { onDelete: 'cascade' }),
+    amountCents: integer('amount_cents').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('payment_reminders_pair_idx').on(t.tripId, t.fromMember, t.toMember, t.createdAt),
+  ],
 )

@@ -53,7 +53,7 @@ describe('auth', () => {
 
     const me = await agent.get('/api/auth/me')
     expect(me.status).toBe(200)
-    expect(me.body).toEqual(verified.body)
+    expect(me.body).toEqual({ ...verified.body, payInfo: null })
 
     const logout = await agent.post('/api/auth/logout')
     expect(logout.status).toBe(204)

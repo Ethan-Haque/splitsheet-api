@@ -116,3 +116,25 @@ export function addedToTripMail(adderName: string, tripName: string, url: string
     }),
   }
 }
+
+export function paymentReminderMail(
+  fromName: string,
+  tripName: string,
+  amount: string,
+  payInfo: string | null,
+  url: string,
+): MailContent {
+  return {
+    subject: oneLine(`${fromName} sent a reminder: ${amount} for "${tripName}"`),
+    ...render({
+      heading: `You owe ${fromName} ${amount}`,
+      paragraphs: [
+        `${fromName} sent a friendly reminder that the settle-up plan for "${tripName}" has you paying them ${amount}.`,
+        ...(payInfo ? [`How to pay ${fromName}: ${oneLine(payInfo)}`] : []),
+        'Once you’ve paid, mark it paid on the trip so they can confirm it.',
+      ],
+      action: { label: 'Open the trip', url },
+      footnote: `You got this because you and ${fromName} are on "${tripName}" together. A member can send one reminder a day.`,
+    }),
+  }
+}

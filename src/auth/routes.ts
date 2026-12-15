@@ -200,6 +200,28 @@ authRouter.post('/logout', async (req, res) => {
   res.status(204).end()
 })
 
-authRouter.get('/me', requireUser, (req, res) => {
-  res.json(currentUser(req))
+async function meJson(user: { id: string; email: string; displayName: string }) {
+  const [row] = await db.select({ payInfo: users.payInfo }).from(users).where(eq(users.id, user.id))
+  return { ...user, payInfo: row?.payInfo ?? null }
+}
+
+authRouter.get('/me', requireUser, async (req, res) => {
+  res.json(await meJson(currentUser(req)))
+})
+
+const mePatchSchema = z.object({
+  // How trip-mates should pay you; blank clears it.
+  payInfo: z
+    .string()
+    .trim()
+    .max(200, 'Keep it under 200 characters')
+    .nullable()
+    .transform((v) => (v ? v : null)),
+})
+
+authRouter.patch('/me', requireUser, async (req, res) => {
+  const body = mePatchSchema.parse(req.body)
+  const user = currentUser(req)
+  await db.update(users).set({ payInfo: body.payInfo }).where(eq(users.id, user.id))
+  res.json(await meJson(user))
 })

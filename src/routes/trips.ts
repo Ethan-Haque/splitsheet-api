@@ -39,6 +39,7 @@ import { expensesRouter } from './expenses.js'
 import { historyRouter } from './history.js'
 import { settlementsRouter } from './settlements.js'
 import { friendIdsOf } from './friends.js'
+import { remindersRouter } from './reminders.js'
 import { membersRouter, nextColor } from './members.js'
 
 const tripNameSchema = z.string().trim().min(1, 'Name is required').max(200)
@@ -562,3 +563,4 @@ tripRouter.use('/comments', commentsRouter)
 tripRouter.use('/expenses', expensesRouter)
 tripRouter.use('/charges', chargesRouter)
 tripRouter.use('/settlements', settlementsRouter)
+tripRouter.use('/', remindersRouter)
