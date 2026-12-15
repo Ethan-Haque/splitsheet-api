@@ -165,6 +165,7 @@ describe('GET /api/trips?view=summary', () => {
         'entries',
         'myMemberId',
         'myBalance',
+        'balances',
       ].sort(),
     )
 
@@ -174,6 +175,12 @@ describe('GET /api/trips?view=summary', () => {
     const expected = round2(computeBalances(full)[ownerId] ?? 0)
     expect(summary!.myBalance).toBe(expected)
     expect(summary!.myMemberId).toBe(ownerId)
+    // Every member's balance rides along for the dashboard's settle-up plan.
+    const allBalances = computeBalances(full)
+    expect(summary!.balances).toEqual(
+      Object.fromEntries(full.people.map((p) => [p.id, round2(allBalances[p.id] ?? 0)])),
+    )
+    expect(summary!.balances[ownerId]).toBe(summary!.myBalance)
     expect(summary!.total).toBe(round2(100 + 45.5 + 30))
     expect(summary!.entries).toBe(3)
     expect(summary!.people).toEqual(full.people)

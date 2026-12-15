@@ -146,6 +146,10 @@ export type TripSummaryJson = Omit<TripJson, 'expenses' | 'charges' | 'settlemen
   /** The caller's net balance (positive = they are owed), matching the
       frontend's computeBalances to the cent. */
   myBalance: number
+  /** Every member's net balance by member id, rounded to the cent, so the
+      dashboard can run the trip page's settle-up plan without the expenses.
+      Empty when the caller is not a member. */
+  balances: Record<string, number>
 }
 
 export function expenseJson(
@@ -312,7 +316,7 @@ export async function loadUserTripsJson(userId: string): Promise<TripJson[]> {
  *
  * The response is small, but the work behind it is not: this hydrates every
  * expense, participant, charge, and settlement across every trip the user
- * belongs to, then discards them to return three numbers per trip. That is the
+ * belongs to, then discards them to return a few numbers per trip. That is the
  * price of running the vendored frontend balance math server-side, which is
  * what makes `myBalance` match the trip screen to the cent.
  *
@@ -332,6 +336,9 @@ export async function loadTripSummariesJson(userId: string): Promise<TripSummary
       entries: tripExpenses.length,
       myMemberId: me?.id ?? null,
       myBalance: me && balances ? round2(balances[me.id] ?? 0) : 0,
+      balances: balances
+        ? Object.fromEntries(trip.people.map((p) => [p.id, round2(balances[p.id] ?? 0)]))
+        : {},
     }
   })
 }
